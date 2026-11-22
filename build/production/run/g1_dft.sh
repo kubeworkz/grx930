@@ -11,8 +11,9 @@ mkdir -p "$DFT"
 missing=()
 
 # DFT Compiler normally runs inside Design Compiler (dc_shell); current TestMAX
-# DFT uses testmax dft_shell. Some licensed installs also expose a dftc wrapper.
-if command -v testmax >/dev/null 2>&1; then
+# DFT uses testmax dft_shell. A testmax binary alone does not prove that the
+# dft_shell subcommand is present, so require its help to advertise it.
+if command -v testmax >/dev/null 2>&1 && testmax -help 2>&1 | grep -q 'dft_shell'; then
   dft_launcher="testmax dft_shell"
 elif command -v dftc >/dev/null 2>&1; then
   dft_launcher="dftc"
@@ -20,7 +21,7 @@ elif command -v dc_shell >/dev/null 2>&1; then
   dft_launcher="dc_shell"
 else
   dft_launcher=""
-  missing+=("testmax dft_shell, dftc, or dc_shell (DFT Compiler/TestMAX DFT)")
+  missing+=("testmax dft_shell (verified via testmax -help), dftc, or dc_shell (DFT Compiler/TestMAX DFT)")
 fi
 
 # TestMAX ATPG uses tmax2; legacy TetraMAX uses tmax/tmax64. Some licensed

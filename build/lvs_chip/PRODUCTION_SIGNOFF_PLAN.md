@@ -168,8 +168,9 @@ mkdir -p build/production/dft
 # Tool and license must be installed first; the current environment has neither.
 # The G1 checker selects the first available launcher in the order below.
 
-# DFT: testmax -> dftc -> dc_shell.
-if command -v testmax >/dev/null 2>&1; then
+# DFT: testmax dft_shell -> dftc -> dc_shell.
+# testmax alone is insufficient; its help must advertise the dft_shell subcommand.
+if command -v testmax >/dev/null 2>&1 && testmax -help 2>&1 | grep -q 'dft_shell'; then
   testmax dft_shell
   # At the TestMAX DFT prompt, run:
   #   source build/production/dft/dft_insert.tcl
@@ -203,7 +204,7 @@ else
 fi
 ```
 
-The command block mirrors `g1_dft.sh`: it probes `testmax` → `dftc` → `dc_shell` for DFT and `tmax2` → `tetramax` → `tmax64` → `tmax` for ATPG. `testmax dft_shell` is interactive; source the insertion script at its prompt. The release-specific launcher must still be confirmed at license checkout, and its transcript retained.
+The command block mirrors `g1_dft.sh`: it probes `testmax` with a `dft_shell` help check, then `dftc` → `dc_shell` for DFT, and `tmax2` → `tetramax` → `tmax64` → `tmax` for ATPG. `testmax dft_shell` is interactive; source the insertion script at its prompt. A bare `testmax` binary is not sufficient. The release-specific launcher must still be confirmed at license checkout, and its transcript retained.
 
 The two Tcl files must contain, at minimum:
 - scan insertion on every flop, 8–16 chains, scan-in/scan-out/scan-enable/scan-clock ports;
