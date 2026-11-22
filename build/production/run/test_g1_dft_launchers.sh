@@ -53,12 +53,12 @@ EOF
 
 reset_stubs() {
   rm -f "$stub"/*
-  make_stub tmax2
 }
 
 run_case() {
   local label="$1"
   local expected_dft="$2"
+  local expected_atpg="$3"
 
   set +e
   PATH="$stub:$PATH" bash "$runroot/build/production/run/g1_dft.sh" > "$tmp/$label.out" 2>&1
@@ -76,11 +76,16 @@ run_case() {
     exit 1
   }
   grep -Fq "dft=$expected_dft " "$status" || {
-    echo "FAIL: $label did not select $expected_dft"
+    echo "FAIL: $label did not select DFT $expected_dft"
     cat "$status"
     exit 1
   }
-  echo "PASS: $label -> $expected_dft"
+  grep -Fq "atpg=$expected_atpg;" "$status" || {
+    echo "FAIL: $label did not select ATPG $expected_atpg"
+    cat "$status"
+    exit 1
+  }
+  echo "PASS: $label -> dft=$expected_dft atpg=$expected_atpg"
 }
 
 # testmax is preferred only when its help advertises dft_shell, even when
@@ -89,19 +94,49 @@ reset_stubs
 make_testmax yes
 make_stub dftc
 make_stub dc_shell
-run_case "testmax-dft-shell" "testmax dft_shell"
+make_stub tmax2
+run_case "testmax-dft-shell" "testmax dft_shell" "tmax2"
 
 # A testmax binary without the dft_shell subcommand falls through to dftc.
 reset_stubs
 make_testmax no
 make_stub dftc
 make_stub dc_shell
-run_case "testmax-without-dft-shell-falls-back-to-dftc" "dftc"
+make_stub tmax2
+run_case "testmax-without-dft-shell-falls-back-to-dftc" "dftc" "tmax2"
 
 # Without testmax dft_shell or dftc, fall through to dc_shell.
 reset_stubs
 make_testmax no
 make_stub dc_shell
-run_case "testmax-without-dft-shell-falls-back-to-dc-shell" "dc_shell"
+make_stub tmax2
+run_case "testmax-without-dft-shell-falls-back-to-dc-shell" "dc_shell" "tmax2"
+
+# ATPG selection order: tmax2 -> tetramax -> tmax64 -> tmax.
+reset_stubs
+make_stub dc_shell
+make_stub tmax2
+make_stub tetramax
+make_stub tmax64
+make_stub tmax
+run_case "atpg-prefers-tmax2" "dc_shell" "tmax2"
+
+reset_stubs
+make_stub dc_shell
+make_stub tetramax
+make_stub tmax64
+make_stub tmax
+run_case "atpg-falls-back-to-tetramax" "dc_shell" "tetramax"
+
+reset_stubs
+make_stub dc_shell
+make_stub tmax64
+make_stub tmax
+run_case "atpg-falls-back-to-tmax64" "dc_shell" "tmax64"
+
+reset_stubs
+make_stub dc_shell
+make_stub tmax
+run_case "atpg-falls-back-to-tmax" "dc_shell" "tmax"
 
 echo "All G1 launcher selection tests passed."
