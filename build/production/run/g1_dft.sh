@@ -24,6 +24,10 @@ else
   missing+=("testmax dft_shell (verified via testmax -help), dftc, or dc_shell (DFT Compiler/TestMAX DFT)")
 fi
 
+# The docs-only Tcl skeletons carry GRX930_G1_SKELETON_NOT_EVIDENCE. Refuse them
+# as G1 inputs so file presence cannot turn into a READY_TO_RUN claim before a
+# licensed, real insertion/ATPG flow replaces them.
+#
 # TestMAX ATPG uses tmax2; legacy TetraMAX uses tmax/tmax64. Some licensed
 # installs also expose a tetramax wrapper.
 if command -v tmax2 >/dev/null 2>&1; then
@@ -39,8 +43,19 @@ else
   missing+=("tmax2, tetramax, tmax64, or tmax (TestMAX/TetraMAX ATPG)")
 fi
 
-[ -s "$DFT/dft_insert.tcl" ] || missing+=("$DFT/dft_insert.tcl")
-[ -s "$DFT/atpg.tcl" ] || missing+=("$DFT/atpg.tcl")
+check_script() {
+  local script="$1"
+  if [ ! -s "$script" ] || [ ! -r "$script" ]; then
+    missing+=("$script")
+  elif grep -qF 'GRX930_G1_SKELETON_NOT_EVIDENCE' "$script"; then
+    missing+=("$script (skeleton marker present; not G1 evidence)")
+  elif ! grep -qvE '^[[:space:]]*(#|$)' "$script"; then
+    missing+=("$script (comment-only or empty; not G1 evidence)")
+  fi
+}
+
+check_script "$DFT/dft_insert.tcl"
+check_script "$DFT/atpg.tcl"
 
 if [ "${#missing[@]}" -ne 0 ]; then
   {
