@@ -166,22 +166,44 @@ write_spef /work/build/production/final/grx930_test_chip.spef
 ```bash
 mkdir -p build/production/dft
 # Tool and license must be installed first; the current environment has neither.
-# Verify the launchers actually exposed by the licensed release.
-command -v testmax || command -v dftc || command -v dc_shell
-command -v tmax2 || command -v tetramax || command -v tmax64 || command -v tmax
+# The G1 checker selects the first available launcher in the order below.
 
-# Canonical TestMAX/DFT Compiler invocation. If the installed release exposes
-# dftc instead, use `dftc -f build/production/dft/dft_insert.tcl`.
-dc_shell -f build/production/dft/dft_insert.tcl \
-  > build/production/dft/dft_insert.log 2>&1
+# DFT: testmax -> dftc -> dc_shell.
+if command -v testmax >/dev/null 2>&1; then
+  testmax dft_shell
+  # At the TestMAX DFT prompt, run:
+  #   source build/production/dft/dft_insert.tcl
+elif command -v dftc >/dev/null 2>&1; then
+  dftc -f build/production/dft/dft_insert.tcl \
+    > build/production/dft/dft_insert.log 2>&1
+elif command -v dc_shell >/dev/null 2>&1; then
+  dc_shell -f build/production/dft/dft_insert.tcl \
+    > build/production/dft/dft_insert.log 2>&1
+else
+  echo "No DFT launcher found" >&2
+  exit 2
+fi
 
-# Canonical TestMAX ATPG invocation. Site wrappers may use the legacy form
-# `tetramax -shell -f build/production/dft/atpg.tcl`.
-tmax2 build/production/dft/atpg.tcl -shell \
-  > build/production/dft/atpg.log 2>&1
+# ATPG: tmax2 -> tetramax -> tmax64 -> tmax.
+if command -v tmax2 >/dev/null 2>&1; then
+  tmax2 build/production/dft/atpg.tcl -shell \
+    > build/production/dft/atpg.log 2>&1
+elif command -v tetramax >/dev/null 2>&1; then
+  tetramax -shell -f build/production/dft/atpg.tcl \
+    > build/production/dft/atpg.log 2>&1
+elif command -v tmax64 >/dev/null 2>&1; then
+  tmax64 build/production/dft/atpg.tcl -shell \
+    > build/production/dft/atpg.log 2>&1
+elif command -v tmax >/dev/null 2>&1; then
+  tmax build/production/dft/atpg.tcl -shell \
+    > build/production/dft/atpg.log 2>&1
+else
+  echo "No ATPG launcher found" >&2
+  exit 2
+fi
 ```
 
-The release-specific names must be confirmed at license checkout: current TestMAX DFT uses `testmax dft_shell`, DFT Compiler runs through `dc_shell`, and some installs expose a `dftc` wrapper. TestMAX ATPG uses `tmax2`; legacy TetraMAX uses `tmax`/`tmax64`, and some installs expose a `tetramax` wrapper. Do not assume the wrapper names without checking the installed release.
+The command block mirrors `g1_dft.sh`: it probes `testmax` → `dftc` → `dc_shell` for DFT and `tmax2` → `tetramax` → `tmax64` → `tmax` for ATPG. `testmax dft_shell` is interactive; source the insertion script at its prompt. The release-specific launcher must still be confirmed at license checkout, and its transcript retained.
 
 The two Tcl files must contain, at minimum:
 - scan insertion on every flop, 8–16 chains, scan-in/scan-out/scan-enable/scan-clock ports;
