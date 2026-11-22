@@ -9,8 +9,35 @@ DFT="$PROD/dft"
 mkdir -p "$DFT"
 
 missing=()
-command -v dftc >/dev/null 2>&1 || missing+=("dftc")
-command -v tetramax >/dev/null 2>&1 || missing+=("tetramax")
+
+# DFT Compiler normally runs inside Design Compiler (dc_shell); current TestMAX
+# DFT uses testmax dft_shell. Some licensed installs also expose a dftc wrapper.
+if command -v testmax >/dev/null 2>&1; then
+  dft_launcher="testmax dft_shell"
+elif command -v dftc >/dev/null 2>&1; then
+  dft_launcher="dftc"
+elif command -v dc_shell >/dev/null 2>&1; then
+  dft_launcher="dc_shell"
+else
+  dft_launcher=""
+  missing+=("testmax dft_shell, dftc, or dc_shell (DFT Compiler/TestMAX DFT)")
+fi
+
+# TestMAX ATPG uses tmax2; legacy TetraMAX uses tmax/tmax64. Some licensed
+# installs also expose a tetramax wrapper.
+if command -v tmax2 >/dev/null 2>&1; then
+  atpg_launcher="tmax2"
+elif command -v tetramax >/dev/null 2>&1; then
+  atpg_launcher="tetramax"
+elif command -v tmax64 >/dev/null 2>&1; then
+  atpg_launcher="tmax64"
+elif command -v tmax >/dev/null 2>&1; then
+  atpg_launcher="tmax"
+else
+  atpg_launcher=""
+  missing+=("tmax2, tetramax, tmax64, or tmax (TestMAX/TetraMAX ATPG)")
+fi
+
 [ -s "$DFT/dft_insert.tcl" ] || missing+=("$DFT/dft_insert.tcl")
 [ -s "$DFT/atpg.tcl" ] || missing+=("$DFT/atpg.tcl")
 
@@ -28,5 +55,5 @@ fi
 
 echo "gate=G1" > "$DFT/G1_status.txt"
 echo "status=READY_TO_RUN" >> "$DFT/G1_status.txt"
-echo "note=Tool and script presence only; signoff still requires the G1 exit criteria and owner signature." >> "$DFT/G1_status.txt"
+echo "note=Tool and script presence only; dft=${dft_launcher} atpg=${atpg_launcher}; signoff still requires the G1 exit criteria and owner signature." >> "$DFT/G1_status.txt"
 cat "$DFT/G1_status.txt"

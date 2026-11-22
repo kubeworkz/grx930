@@ -1,9 +1,9 @@
 gate=G1
 status=BLOCKED
-generated_utc=2026-11-17T18:15:45Z
+generated_utc=2026-11-22T01:38:11Z
 owner=DFT lead (unassigned)
-missing=dftc
-missing=tetramax
+missing=testmax dft_shell, dftc, or dc_shell (DFT Compiler/TestMAX DFT)
+missing=tmax2, tetramax, tmax64, or tmax (TestMAX/TetraMAX ATPG)
 missing=/c/Users/kubew/grx930/build/production/dft/dft_insert.tcl
 missing=/c/Users/kubew/grx930/build/production/dft/atpg.tcl
 note=No DFT insertion or ATPG result is claimed.

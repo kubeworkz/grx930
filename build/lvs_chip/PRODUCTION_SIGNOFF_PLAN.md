@@ -11,7 +11,7 @@ This plan is a sequence and evidence contract, not a result. A gate is complete 
 | Final schematic/CDL | `c930/asic_gf180mcu/build/lvs_chip/rebased_tap_grx930_test_chip.cdl` exists (17,754,516 bytes; SHA-256 `1a29a6ad2cb99882a8e2d8974cadff3237f317cc349c1a0c3e7f20545f75b717`) and is frozen in place by G0. |
 | Final routed DEF | `build/lvs_chip/eco_drop_2x2/stage6/eco_routed.def` is the G0 DEF (172,217,358 bytes; SHA-256 `d8c7211bf6d20db3297395d5a5c6ff5f31e9df70e3cb9ef55b6ef6b525579a01`; 168 Via1/Via2 ECO drops). It was built from `filled.def`, not from the pre-ECO `rebased_grx930_test_chip.def`; the rebased DEF has `SPECIALNETS 4` and 0 ECO vias and cannot pair with the ECO GDS. |
 | Final SPEF | **Present.** `build/production/final/grx930_test_chip.spef` is 188,709,802 bytes, SHA-256 `f4d4b6f2ce01b9c52bf0808a295579dd8984cb4b8d82c1c64b78bcb7e91410b0`, extracted from `eco_routed.odb` with the pinned OpenROAD `dcf36133` nom RCX model. G0 reads it as a required input. |
-| DFT/ATPG | **Not inserted.** No scan chain, scan DEF, or ATPG pattern set exists. `dftc`, `tetramax`, and `yosys` are not on PATH in this environment. |
+| DFT/ATPG | **Not inserted.** No scan chain, scan DEF, or ATPG pattern set exists. The documented Synopsys launchers (`dc_shell`/`testmax dft_shell` and `tmax2`/`tmax64`), any site wrappers, and `yosys` are not on PATH in this environment. |
 | Full-chip LVS verdict | **None.** The full run was stopped after more than 100 minutes. A crop is not a substitute. |
 | Full DRC verdict | **None.** Only focused M1/M2/M3/V1/V2 decks have run. |
 | Timing/power verdict | **None.** No multi-corner STA, IR, EM, crosstalk, or thermal report. |
@@ -166,16 +166,22 @@ write_spef /work/build/production/final/grx930_test_chip.spef
 ```bash
 mkdir -p build/production/dft
 # Tool and license must be installed first; the current environment has neither.
-command -v dftc
-command -v tetramax
+# Verify the launchers actually exposed by the licensed release.
+command -v testmax || command -v dftc || command -v dc_shell
+command -v tmax2 || command -v tetramax || command -v tmax64 || command -v tmax
 
-dftc -f build/production/dft/dft_insert.tcl \
+# Canonical TestMAX/DFT Compiler invocation. If the installed release exposes
+# dftc instead, use `dftc -f build/production/dft/dft_insert.tcl`.
+dc_shell -f build/production/dft/dft_insert.tcl \
   > build/production/dft/dft_insert.log 2>&1
 
-# ATPG after scan insertion.
-tetramax -shell -f build/production/dft/atpg.tcl \
+# Canonical TestMAX ATPG invocation. Site wrappers may use the legacy form
+# `tetramax -shell -f build/production/dft/atpg.tcl`.
+tmax2 build/production/dft/atpg.tcl -shell \
   > build/production/dft/atpg.log 2>&1
 ```
+
+The release-specific names must be confirmed at license checkout: current TestMAX DFT uses `testmax dft_shell`, DFT Compiler runs through `dc_shell`, and some installs expose a `dftc` wrapper. TestMAX ATPG uses `tmax2`; legacy TetraMAX uses `tmax`/`tmax64`, and some installs expose a `tetramax` wrapper. Do not assume the wrapper names without checking the installed release.
 
 The two Tcl files must contain, at minimum:
 - scan insertion on every flop, 8–16 chains, scan-in/scan-out/scan-enable/scan-clock ports;
@@ -202,7 +208,7 @@ The two Tcl files must contain, at minimum:
 - ATPG pattern count and fault simulation are retained.
 - The scan-inserted netlist and DEF are the inputs to G2. Pre-DFT LVS/DRC/STA results are explicitly marked superseded.
 
-**Open blocker:** `dftc`/`tetramax` are absent from this environment. No DFT or ATPG result is claimed.
+**Open blocker:** No supported DFT/ATPG launcher or license entitlement is present in this environment. Confirm the launcher names against the licensed release before relying on the commands. No DFT or ATPG result is claimed.
 
 ---
 
