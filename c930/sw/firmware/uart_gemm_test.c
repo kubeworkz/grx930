@@ -31,7 +31,10 @@
  * on one set of buffers sized for the PTA sweep's shape, then replies 'A' once
  * the batch is done.  It is the feed measurement's command (grxcp
  * pta_program_plan.md, F0) and needs the NPU built at that shape; the host
- * reads C back through the DDR backdoor.
+ * reads C back through the DDR backdoor.  `count` is 1..255 and M/N/K are
+ * within GEMM_MAX_M/N/K: a batch this build cannot take is refused before
+ * the FIFO with a bare 'E', as handle_gemm refuses its dims, so nothing is
+ * dispatched and seq, STATUS and C are unchanged.
  *   A -> 0x8000 (16 KB), B -> 0xC000, C -> 0xC800
  *
  * Build (sim, Verilator SoC -- core boots at PC=0):
@@ -147,6 +150,20 @@ void handle_queue(void) {
     uint8_t  k_hi  = uart_read_char();
     uint8_t  count = uart_read_char();
     uint32_t k     = (uint32_t)k_lo | ((uint32_t)k_hi << 8);
+
+    // A batch this build cannot take is refused here, before the FIFO, with
+    // the bare 'E' the engine sends.  count 0 would otherwise ACK 'A' for
+    // zero commands, which a host cannot tell from a completed batch, and a
+    // dimension past the descriptor's limits is a shape no 'G' accepts either
+    // (handle_gemm refuses those with ERR_DIM).  Nothing dispatches, so seq,
+    // STATUS and C are as they were.
+    if (count == 0 ||
+        m < 1 || m > GEMM_MAX_M ||
+        n < 1 || n > GEMM_MAX_N ||
+        k < 1 || k > GEMM_MAX_K) {
+        uart_write_char('E');
+        return;
+    }
 
     for (uint8_t i = 0; i < count; i++) {
         // A START against a full FIFO is silently dropped.
