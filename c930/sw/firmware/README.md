@@ -1,10 +1,18 @@
 # GRX930 RISC-V 64 Firmware
 
-This firmware runs on the GRX930 RISC-V 64 processor and provides a command interface for the host Vortex runtime driver.
+Three things live here, and only two of them are built:
+
+| What | Source | Built by | What it does |
+|------|--------|----------|--------------|
+| Boot image | `../test_chip_boot.S` | `../build_test_chip_fw.sh` → `../test_chip_boot.hex`, then `c930/asic_gf180mcu/tools/gen_bootrom.py` (`make fw` / `make rom` there) → `grx930_test_chip_rom.sv` | Prints `"GRX930 OK"`, stores and reads back a magic at `0x400`, then spins. No command loop: it has neither `'G'` nor `'Q'`. |
+| GEMM test firmware | `uart_gemm_test.c` | `make TARGET=uart_gemm_test` | `'G'` one GEMM and streams C back; `'Q'` a batch of identical GEMMs on the F0 buffers. `sw/host/tests/uart_fw_sim.c` mirrors it. |
+| Template, not built | `main.c` | Nothing: no file in `c930` references `firmware_main`. | A Vortex-style command processor with no `'Q'`. |
 
 ## Overview
 
-The firmware implements a simple command processor that handles:
+`main.c` is an unbuilt template. Nothing in this tree builds it, it is not the chip's boot image, and it has no `'Q'`, so its protocol is not this chip's. Read it as a starting point only.
+
+The template's command processor would handle:
 - Register reads/writes (DCR interface)
 - Memory access (host ↔ device DMA)
 - Kernel execution (load and run RISC-V ELF binaries)
@@ -20,8 +28,14 @@ The firmware implements a simple command processor that handles:
 ### Build Commands
 
 ```bash
-# Build firmware
+# Build the template (TARGET ?= main), which nothing runs
 make
+
+# Build the GEMM test firmware, which the UART tests drive
+make TARGET=uart_gemm_test
+
+# Build the boot image (Assembler, not C)
+../build_test_chip_fw.sh
 
 # Generate disassembly for debugging
 make disasm
@@ -37,14 +51,16 @@ make clean
 
 | File | Description |
 |------|-------------|
-| `main.c` | Main firmware implementation (command processor) |
+| `main.c` | An unbuilt template (Vortex-style command processor). Nothing builds it and it has no `'Q'`. |
+| `uart_gemm_test.c` | The GEMM commands: `'G'` one GEMM, `'Q'` a batch on the F0 buffers. |
+| `../test_chip_boot.S` | The boot image: prints `"GRX930 OK"`, SRAM store/load, spins. No commands. |
 | `start.S` | RISC-V 64 startup assembly (stack setup, BSS clear, data copy) |
 | `linker.ld` | Linker script defining memory regions |
 | `Makefile` | Build system |
 
 ## Communication Protocol
 
-The firmware communicates with the host via UART (or other transport):
+The template `main.c` would speak this protocol over UART (or other transport). It is not built and it is not the boot image's protocol, so treat this table as the template's: the boot image has no commands, and the GEMM test firmware's `'G'`/`'Q'` are documented in `uart_gemm_test.c` and `sw/host/README.md`.
 
 ### Host → Firmware Commands
 
