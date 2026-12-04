@@ -85,12 +85,21 @@ The template `main.c` would speak this protocol over UART (or other transport). 
 
 ## Memory Map
 
+This is the template's map, not the test chip's: `main.c` defines the DRAM
+base and size, and `linker.ld` lays the ROM/RAM/KERNEL regions out here.
+`linker.ld` is not the default link: `make` uses `link_sim.ld` (from `0x0`)
+unless you pass `LINKER_SCRIPT=linker.ld`.
+
 | Region | Address | Size | Description |
 |--------|---------|------|-------------|
 | Firmware | `0x80000000` | 256 KB | Code + read-only data |
 | RAM | `0x80040000` | 256 KB | Stack, heap, BSS |
 | Kernel | `0x81000000` | 16 MB | User kernel load area |
 | DRAM | `0x80000000` | 256 MB | Main memory (overlaps firmware) |
+
+The chip has neither region. Per `../test_chip_boot.S` it resets to `0x0` and
+runs in 2 KB of SRAM (`0x0000_0000`–`0x0000_07FF`; higher addresses alias),
+and its UART is at `0x4000_1000`–`0x4000_100F`.
 
 ## Integration with Vortex Runtime
 
