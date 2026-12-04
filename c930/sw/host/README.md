@@ -5,8 +5,9 @@ backend that enumerates the C930 NPU, submits GEMMs and reports honest
 errors, with two carriers behind one seam.
 
 ```bash
-make            # build libgrx_npu.a and the A1 test
-make test       # run A1 and A3/A4 against sim/npu_dpi_shim.c
+make            # build libgrx_npu.a and the acceptance tests
+make test       # A1 and A3/A4 against sim/npu_dpi_shim.c, then U1-U6
+                # against a simulated firmware on a pty
 ```
 
 ## What is here
@@ -20,6 +21,8 @@ make test       # run A1 and A3/A4 against sim/npu_dpi_shim.c
 | `grx_uart.c` | POSIX tty carrier, G3 two-phase `'U'`/`'D'` framing and CRC |
 | `tests/test_a1.c` | acceptance test A1 (enumerate) |
 | `tests/test_a3_batch.c` | acceptance tests A3/A4 (batch completion, queue full) |
+| `tests/test_u1_uart.c` | acceptance tests U1-U6 (G3 bulk over the UART carrier) |
+| `tests/uart_fw_sim.c` | the firmware those tests talk to, forked onto a pty |
 
 Two rules are the point of the command engine, and both are the RTL's
 contract rather than this driver's choice:
@@ -40,7 +43,10 @@ UART carrier returns `GRX_E_UNSUPPORTED`, because the G3 firmware has no
 register command. Over UART the CSR layer is therefore the descriptor page
 at `0x9C00` (read with `'D'`) and the completion page at `0x9E00`, and
 `grx_npu_enumerate()` leaves `caps_valid = 0` rather than inventing a
-geometry. That is a property of the v1 carrier, not a stub.
+geometry. That is a property of the v1 carrier, not a stub. It also means
+the GEMM path has no way to reach the device over UART yet: the firmware
+answers to `'G'`/`'Q'`, not to register writes, and `grx_npu_submit()` over
+this carrier is therefore `GRX_E_UNSUPPORTED` — asserted, not hidden.
 
 ## What A1 covers, and what it does not
 
@@ -71,13 +77,45 @@ the test proves each piece:
   carrier whose register writes are refused is `GRX_E_PROTO`, not
   `GRX_E_FULL`.
 
+## U1–U6: the UART carrier
+
+`tests/test_u1_uart.c` is the G3 test table (`doc/G3_bulk_ddr_upload.md`)
+run against `tests/uart_fw_sim.c`: the firmware's command loop, window
+rules, chunk rule, CRC and `ERR_BULK` reply, deciding everything with
+`sw/firmware/grx_bulk.h` — the same header the firmware compiles — behind a
+pty in a forked child. The driver on the other end is the real
+`grx_uart.c`, so every frame crosses a tty line discipline.
+
+- **U1** a 256-byte chunk up and back is byte-identical, and the frame CRCs
+  agree;
+- **U2** a payload with one bit flipped is refused with code 2 and DDR keeps
+  the old bytes; a code-2 answer to a frame the carrier built surfaces as
+  `GRX_E_CRC`, and re-sending the chunk succeeds;
+- **U3** `0x7F00`, `0x9C00`, `0xF000` and a chunk straddling `0x9C00` are
+  refused with code 1, the next header is still read correctly, and the
+  carrier refuses the same addresses before any byte is sent;
+- **U4** `len` 257 and 0 are refused with code 3, and the next command is
+  interpreted correctly — the property that makes the framing two-phase;
+- **U5** `'D'` of `0x9C00` yields `GRD1`, version 1, protocol 2 and the
+  MAX_M/N/K the firmware was built with (no register window on this carrier,
+  so no caps, and `submit` is `GRX_E_UNSUPPORTED`);
+- **U6** 16 KB at `0xA000` uploads in 64 chunks and reads back identical at
+  both 115200 and 921600, with the simulator confirming it saw exactly 64
+  `'U'` and 64 `'D'` commands.
+
+Writing U6 found a real defect, now fixed: `grx_npu_upload()` and
+`grx_npu_download()` checked the whole span with the per-chunk rule, so any
+image larger than 256 bytes was refused as `GRX_E_CHUNK` and the split loop
+below the check could never run. They now validate the span once and split.
+
+What these tests cannot show: a pty has no baud rate, so no timing claim
+follows from them (A8 still needs a board); the simulator does not send the
+firmware's boot banner, which `open()` drains with a flush; and the 'G'/'Q'
+GEMM command path is not modelled, because the carrier has no way to issue
+it yet.
+
 Not here yet, by design:
 
-- **U1–U6** (round trip, CRC refusal, range refusal, chunk limit,
-  descriptor read, large image): need a device or a simulated firmware at
-  the other end of `grx_uart.c`. The framing and CRC are implemented and
-  share `sw/firmware/grx_bulk.h`, but no byte has been pushed through a
-  tty on this host.
 - **A2, A5–A8, A10**: correctness sweep, bounds, error path,
   reset/recovery, throughput baseline, hardware.
 - **A2 transport**: MMIO/UIO for an FPGA SoC or a later part. The seam is

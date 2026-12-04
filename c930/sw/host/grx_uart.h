@@ -12,8 +12,10 @@
 // It is NOT the phase A2 MMIO/UIO transport.
 //
 // The A1 test does not use this: A1 runs against the DPI model.  This
-// carrier's own acceptance tests are U1-U6 in doc/G3_bulk_ddr_upload.md and
-// need a board or a simulated firmware on the other end.
+// carrier's own acceptance tests are U1-U6 in doc/G3_bulk_ddr_upload.md,
+// run by tests/test_u1_uart.c against tests/uart_fw_sim.c, a firmware
+// simulated in a child process on the far end of a pty.  A pty has no baud
+// rate, so those runs say nothing about wire timing: A8 still needs a board.
 // -----------------------------------------------------------------------------
 
 #ifndef GRX_UART_H

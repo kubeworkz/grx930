@@ -19,8 +19,10 @@
 // little-endian, and the CRC is CRC-16/CCITT-FALSE over addr, len and the
 // payload (sw/firmware/grx_bulk.h is the normative copy).
 //
-// NOT TESTED HERE.  A1 runs against the DPI model; this carrier needs a
-// board or a simulated firmware, and has no register window.
+// U1-U6 run against a firmware simulated in a child process on a pty
+// (tests/uart_fw_sim.c).  A pty has no baud rate, so they test the
+// framing and the CRC and say nothing about wire timing: A8 still needs a
+// board.  This carrier has no register window.
 // -----------------------------------------------------------------------------
 
 #define _POSIX_C_SOURCE 200809L

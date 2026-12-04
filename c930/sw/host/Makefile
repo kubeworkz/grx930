@@ -4,12 +4,14 @@
 # Makefile -- route A's host-side driver (c930/sw/host).
 #
 #   make          build libgrx_npu.a and the acceptance tests
-#   make test     run A1 and A3/A4 against sim/npu_dpi_shim.c
+#   make test     run A1 and A3/A4 against sim/npu_dpi_shim.c, then U1-U6
+#                 against a simulated firmware on a pty
 #   make clean
 #
-# The driver is Linux userspace C99.  A1 does not need a board: it runs
-# against the register-accurate shim; the UART carrier is linked but not
-# exercised (U1-U6 need a device or a simulated firmware).
+# The driver is Linux userspace C99.  Neither suite needs a board: A1 runs
+# against the register-accurate shim, and U1-U6 fork the firmware onto the
+# master side of a pty (tests/uart_fw_sim.c).  The pty has no baud rate, so
+# the UART runs are protocol tests, not timing measurements.
 # -----------------------------------------------------------------------------
 
 CC ?= cc
@@ -32,10 +34,11 @@ LIB      := $(BUILD)/libgrx_npu.a
 SHIM     := $(BUILD)/npu_dpi_shim.o
 TEST_A1  := $(BUILD)/test_a1
 TEST_A3  := $(BUILD)/test_a3_batch
+TEST_U   := $(BUILD)/test_u_uart
 
 .PHONY: all test clean
 
-all: $(TEST_A1) $(TEST_A3)
+all: $(TEST_A1) $(TEST_A3) $(TEST_U)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -55,9 +58,14 @@ $(TEST_A1): tests/test_a1.c $(LIB) $(SHIM)
 $(TEST_A3): tests/test_a3_batch.c $(LIB) $(SHIM)
 	$(CC) $(CFLAGS) tests/test_a3_batch.c $(LIB) $(SHIM) -o $@
 
-test: $(TEST_A1) $(TEST_A3)
+# The UART tests do not link the shim: nothing they call is a DPI symbol.
+$(TEST_U): tests/test_u1_uart.c tests/uart_fw_sim.c $(LIB)
+	$(CC) $(CFLAGS) tests/test_u1_uart.c tests/uart_fw_sim.c $(LIB) -o $@
+
+test: $(TEST_A1) $(TEST_A3) $(TEST_U)
 	./$(TEST_A1)
 	./$(TEST_A3)
+	./$(TEST_U)
 
 clean:
 	rm -rf $(BUILD)

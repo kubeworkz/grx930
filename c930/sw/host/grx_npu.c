@@ -348,6 +348,26 @@ grx_status grx_npu_drain(grx_npu *n, uint32_t timeout_ms)
 }
 
 // ---- Bulk DDR -------------------------------------------------------------
+//
+// grx_bulk_writable() answers for one command's chunk, so it cannot check a
+// whole image: a 16 KB upload is 64 legal chunks that no single 'U' may
+// carry.  The span is checked here, once, and then split.
+
+static int span_readable(uint32_t addr, uint32_t len)
+{
+    if (len == 0u || addr < GRX_BULK_START || addr >= GRX_BULK_END)
+        return 0;
+    return len <= GRX_BULK_END - addr;
+}
+
+static int span_writable(uint32_t addr, uint32_t len)
+{
+    if (!span_readable(addr, len))
+        return 0;
+    if (addr < GRX_BULK_RO_HI && (uint64_t)addr + len > GRX_BULK_RO_LO)
+        return 0;
+    return 1;
+}
 
 grx_status grx_npu_upload(grx_npu *n, uint32_t addr,
                           const void *buf, uint32_t len)
@@ -357,8 +377,10 @@ grx_status grx_npu_upload(grx_npu *n, uint32_t addr,
 
     if (!n || (!buf && len))
         return GRX_E_ARG;
-    if (!grx_bulk_writable(addr, len))
-        return (len == 0u || len > GRX_BULK_CHUNK) ? GRX_E_CHUNK : GRX_E_RANGE;
+    if (len == 0u)
+        return GRX_E_CHUNK;
+    if (!span_writable(addr, len))
+        return GRX_E_RANGE;
 
     while (done < len) {
         uint32_t take = len - done;
@@ -382,8 +404,10 @@ grx_status grx_npu_download(grx_npu *n, uint32_t addr, void *buf, uint32_t len)
 
     if (!n || (!buf && len))
         return GRX_E_ARG;
-    if (!grx_bulk_readable(addr, len))
-        return (len == 0u || len > GRX_BULK_CHUNK) ? GRX_E_CHUNK : GRX_E_RANGE;
+    if (len == 0u)
+        return GRX_E_CHUNK;
+    if (!span_readable(addr, len))
+        return GRX_E_RANGE;
 
     while (done < len) {
         uint32_t take = len - done;
