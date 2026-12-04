@@ -1,6 +1,6 @@
 # GRX930 — RISC-V AI SoC
 
-A fully verified, FPGA-synthesizable RISC-V SoC with an integrated neural processing unit (NPU), multi-core CPU subsystem, L2 cache coherence, and AXI4 bus fabric. Targets the Nexys Video board (xc7a200tfbg484-1) and is designed as a stepping stone toward a production ASIC.
+A fully verified, FPGA-synthesizable RISC-V SoC with an integrated neural processing unit (NPU), multi-core CPU subsystem, L2 cache coherence, and AXI4 bus fabric. Targets the Nexys Video board (xc7a200tsbg484-1) and is designed as a stepping stone toward a production ASIC.
 
 ## Architecture Overview
 
@@ -25,7 +25,7 @@ A fully verified, FPGA-synthesizable RISC-V SoC with an integrated neural proces
 │  └──┬───┘   └───────────┘  └─────────┘   │  Boot ROM   │        │
 │     │                                      │  DMA Arb    │        │
 │  ┌──▼──────────────────────────────────────▼──────────┐  │        │
-│  │              DDR Stub / DDR3L Controller            │  │        │
+│  │              DDR Stub / DDR3 Controller             │  │        │
 │  │              64 KB BRAM (FPGA) / Real DRAM          │  │        │
 │  └────────────────────────────────────────────────────┘  │        │
 └─────────────────────────────────────────────────────────────────────┘
@@ -41,10 +41,10 @@ A fully verified, FPGA-synthesizable RISC-V SoC with an integrated neural proces
 | **Bus Fabric** | 4-master AXI4 crossbar, 64-bit data bus, 4-bit ID |
 | **DMA Arbiter** | 4-master store-and-forward B-skid, combinational-loop-free |
 | **Peripherals** | UART (115200 8N1), APLIC interrupt controller, 1 KB boot ROM |
-| **Memory** | 64 KB BRAM stub (FPGA) or DDR3L MIG (real hardware) |
-| **Target FPGA** | xc7a200tfbg484-1 (Nexys Video), 100 MHz sys_clk → 50 MHz core clock |
-| **Fmax** | ~121 MHz post-implementation (WNS +7.883 ns) |
-| **Utilization** | 125,735 LUTs (93.97%), 67,007 FFs (25.04%), 55 BRAM, 227 DSP |
+| **Memory** | 64 KB BRAM stub (FPGA) or 512 MB DDR3 via MIG (real hardware) |
+| **Target FPGA** | xc7a200tsbg484-1 (Nexys Video), 100 MHz sys_clk → 50 MHz core clock |
+| **Fmax** | sys_clk ~121 MHz (WNS +7.787 ns, 0 failing endpoints); core_clk 39.2 MHz (WNS −5.495 ns, 1,843 failing of 157,918) |
+| **Utilization** | 120,013 LUTs (89.16%), 59,852 FFs (22.23%), 55 BRAM, 244 DSP — latest SBG484 report; the earlier FBG484 build (`xc7a200tfbg484-1`) reported 125,735 LUTs (93.97%), 67,007 FFs, 227 DSP |
 
 ## Project Structure
 
@@ -72,7 +72,7 @@ grx930/
 │   │   ├── c930_mmio_bridge.sv # CPU MMIO ↔ AXI4-Lite
 │   │   ├── c930_mmio_arb.sv   # MMIO arbiter
 │   │   ├── c930_ddr.sv        # BRAM DDR stub (64 KB)
-│   │   └── c930_ddr3l.sv      # DDR3L MIG wrapper
+│   │   └── c930_ddr3l.sv      # DDR3 MIG wrapper
 │   ├── rv64imac/RTL/           # RISC-V CPU (38 modules)
 │   │   ├── riscv_core_top.sv   # CPU top (5-stage RV64IMAC)
 │   │   ├── riscv_core_hazard_unit.sv  # Forwarding + hazard detection (re-timed)
@@ -163,7 +163,7 @@ make vivado_synth
 powershell -File build/run_schematic_export.cmd
 ```
 
-The flow targets **xc7a200tfbg484-1** (Nexys Video) with:
+The flow targets **xc7a200tsbg484-1** (Nexys Video) with:
 - 100 MHz board clock → 50 MHz core clock (CLK_DIV=2)
 - UART TX/RX on FTDI pins
 - 8 status LEDs (NPU0 busy/done/error/irq + NPU1 busy/done/error/irq)
@@ -229,7 +229,7 @@ parameter int MAX_N    = 8   // Max output cols
 
 ## Timing Closure
 
-The design achieved full timing closure on xc7a200tfbg484-1 through a systematic retiming campaign:
+The earlier four-core build ran on FBG484 (`xc7a200tfbg484-1`) and closed `sys_clk` there through a systematic retiming campaign; that campaign's record is below:
 
 | Milestone | WNS (ns) | Fmax (MHz) | Technique |
 |-----------|----------|------------|-----------|
@@ -238,9 +238,12 @@ The design achieved full timing closure on xc7a200tfbg484-1 through a systematic
 | Accumulator retiming | −1.5 | 45 | Pipeline FP16 normalize stage |
 | Hazard unit retime | −0.76 | 48 | Shadow forwarding + registered selects |
 | B-skid (wr_owner fanout) | +7.9 | 121 | Store-and-forward B response |
-| **Final** | **+7.883** | **~121** | All paths MET |
+| **Final** | **+7.883** | **~121** | `sys_clk` paths MET (earlier FBG484 build) |
 
-Post-implementation: **0 failing endpoints**, WHS +0.585 ns, DRC clean.
+The latest SBG484 implementation (2026-12-03 report) keeps `sys_clk` closed —
+WNS +7.787 ns, 0 failing endpoints — but does **not** close `core_clk`: WNS
+−5.495 ns, TNS −1,132.201 ns, **1,843 failing endpoints of 157,918** (achieved
+core-clock Fmax 39.2 MHz), WHS +0.024 ns.  Closing `core_clk` is open work.
 
 ## Test Infrastructure
 
@@ -306,7 +309,7 @@ For gate-level PDFs (individual LUTs, FFs, BRAMs):
 
 ## FPGA vs ASIC
 
-**FPGA (current):** Fully synthesized and routed on xc7a200tfbg484-1. BRAM-based DDR stub provides 64 KB for firmware boot. Ready for hardware validation.
+**FPGA (current):** Fully synthesized and routed on xc7a200tsbg484-1. BRAM-based DDR stub provides 64 KB for firmware boot. Ready for hardware validation.
 
 **ASIC (future):** The design targets Xilinx primitives (LUTRAM, BRAM, DSP48). An ASIC flow would require:
 - Standard cell library (SkyWater SKY130, TSMC N28, etc.)
