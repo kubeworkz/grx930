@@ -97,8 +97,9 @@ unless you pass `LINKER_SCRIPT=linker.ld`.
 | Kernel | `0x81000000` | 16 MB | User kernel load area |
 | DRAM | `0x80000000` | 256 MB | Main memory (overlaps firmware) |
 
-The chip has none of them. Per `../test_chip_boot.S` it resets to `0x0` and
-runs in 2 KB of SRAM (`0x0000_0000`–`0x0000_07FF`; higher addresses alias),
+The chip has none of them. Per `grx930_test_chip.sv`, it resets to
+`0x0001_0000`, in a 1 KB boot ROM (`0x0001_0000`–`0x0001_03FF`), runs in
+2 KB of SRAM (`0x0000_0000`–`0x0000_07FF`; higher addresses alias),
 and its UART is at `0x4000_1000`–`0x4000_100F`.
 
 ## Integration with Vortex Runtime
