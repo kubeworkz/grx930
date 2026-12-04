@@ -5,7 +5,7 @@
 //
 //   I2  one completion  one 'G' via submit; seq +1, DONE not ERROR, counters
 //                       non-zero, and C is A x B
-//   I3  batch           'Q' count=8; seq +8, QUEUE_STAT == 0, C is A x B
+//   I3  batch           a raw 'Q' count=8; seq +8, QUEUE_STAT == 0, C is A x B
 //   I4  refusal         a 'G' with M=0; seq unchanged, ERROR set, next 'G'
 //                       completes
 //
@@ -15,14 +15,22 @@
 // before the ACK.  The driver is the real grx_uart.c on the slave side of a
 // pty, so the commands and C cross a tty line discipline.
 //
+// I3 writes the 'Q' frame itself, as U2-U4 write theirs: no driver path
+// batches identical GEMMs, so the seam has no batch hook and 'Q' has no
+// caller in the driver.
+//
 // I4 is only unambiguous with M*N == 0: the firmware's refusal is the bare
 // text "ERR_DIM" + 'E', which a host with M*N > 0 cannot tell from the C
 // bytes.  That cannot happen with a truthful descriptor, whose limits are the
 // firmware's own, and the driver refuses such a frame before the wire.
 // -----------------------------------------------------------------------------
 
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "c930_npu_driver.h"
 #include "grx_bulk.h"
@@ -63,12 +71,14 @@ typedef struct {
     char path[128];
     grx_transport *t;
     grx_npu *n;
+    int raw;   // the test's own descriptor, for frames it writes by hand
     uart_fw fw;
 } model;
 
 static int model_start(model *m)
 {
     memset(m, 0, sizeof *m);
+    m->raw = -1;
 
     if (uart_fw_spawn(&m->fw, m->path, sizeof m->path, UART_FW_NORMAL) != 0) {
         check("the pty firmware simulator starts", 0);
@@ -87,14 +97,90 @@ static int model_start(model *m)
         (void)uart_fw_stop(&m->fw, NULL);
         return 0;
     }
+
+    m->raw = open(m->path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (m->raw < 0) {
+        check("the test's own descriptor opens", 0);
+        grx_npu_close(m->n);
+        grx_uart_destroy(m->t);
+        (void)uart_fw_stop(&m->fw, NULL);
+        return 0;
+    }
     return 1;
 }
 
 static void model_stop(model *m)
 {
+    if (m->raw >= 0)
+        (void)close(m->raw);
     grx_npu_close(m->n);
     grx_uart_destroy(m->t);
     (void)uart_fw_stop(&m->fw, NULL);
+}
+
+// Raw frame I/O on the test's own descriptor, for 'Q'.
+static int raw_write(int fd, const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t put = 0;
+
+    while (put < len) {
+        ssize_t n = write(fd, p + put, len - put);
+
+        if (n > 0) {
+            put += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pfd;
+            int r;
+
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            r = poll(&pfd, 1, 1500);
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r <= 0)
+                return 0;
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+static int raw_read(int fd, void *buf, size_t len)
+{
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+
+    while (got < len) {
+        struct pollfd pfd;
+        int r;
+        ssize_t n;
+
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        r = poll(&pfd, 1, 1500);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return 0;
+
+        n = read(fd, p + got, len - got);
+        if (n > 0) {
+            got += (size_t)n;
+            continue;
+        }
+        if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            continue;
+        return 0;
+    }
+    return 1;
 }
 
 // A = 2x3, B = 3x2, so C = 2x2 and the MAC count is 12.
@@ -182,8 +268,25 @@ int main(void)
                  grx_npu_upload(m.n, F0_B_ADDR, b, sizeof b), GRX_OK);
 
     seq0 = page[GRX_COMP_W_SEQ];
-    check_status("I3: 'Q' count=8 completes as one ACK",
-                 m.t->batch(m.t, NPU_PREC_INT8, 2u, 2u, 3u, 8u), GRX_OK);
+
+    // 'Q' prec M N K_lo K_hi count -> one byte: 'A', or a bare 'E' from
+    // the engine.  Written by hand because the driver never batches.
+    {
+        uint8_t cmd[7], reply;
+
+        cmd[0] = 'Q';
+        cmd[1] = (uint8_t)NPU_PREC_INT8;
+        cmd[2] = 2u;
+        cmd[3] = 2u;
+        cmd[4] = 3u;    // K_lo
+        cmd[5] = 0u;    // K_hi
+        cmd[6] = 8u;    // count
+
+        check("I3: the 'Q' frame is written",
+              raw_write(m.raw, cmd, sizeof cmd));
+        check("I3: 'Q' count=8 completes as one ACK",
+              raw_read(m.raw, &reply, 1) && reply == 'A');
+    }
 
     check("I3: the page reads after the batch", page_read(m.n, page));
     check("I3: seq advanced by eight", page[GRX_COMP_W_SEQ] == seq0 + 8u);

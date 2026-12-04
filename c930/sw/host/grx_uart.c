@@ -509,42 +509,8 @@ uint16_t grx_uart_last_c(grx_transport *t, uint32_t *len)
     return u->last_c_crc;
 }
 
-// G4's 'Q': prec M N K_lo K_hi count -> one 'A' when all `count` completed,
-// or a bare 'E' when the engine flagged an error.  It runs on the F0 buffers
-// and returns C through DDR, not on the wire.
-static grx_status uart_batch(grx_transport *t, uint32_t prec, uint32_t m,
-                              uint32_t n, uint32_t k, uint32_t count)
-{
-    grx_uart *u = (grx_uart *)t;
-    uint32_t deadline = grx_npu_now_ms() + u->timeout_ms;
-    uint8_t cmd[7], reply;
-    grx_status st;
-
-    if (prec > 0xFFu || m > 0xFFu || n > 0xFFu || count > 0xFFu ||
-        k > 0xFFFFu)
-        return GRX_E_ARG;
-
-    cmd[0] = 'Q';
-    cmd[1] = (uint8_t)prec;
-    cmd[2] = (uint8_t)m;
-    cmd[3] = (uint8_t)n;
-    cmd[4] = (uint8_t)(k & 0xFFu);
-    cmd[5] = (uint8_t)(k >> 8);
-    cmd[6] = (uint8_t)count;
-
-    if ((st = write_exact(u, cmd, sizeof cmd, deadline)) != GRX_OK)
-        return st;
-    if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
-        return st;
-
-    if (reply == 'A')
-        return GRX_OK;
-    // 'Q' has no error string: a bare 'E' is the engine's error.
-    return (reply == 'E') ? GRX_E_DEVICE : GRX_E_PROTO;
-}
-
-// Nothing is outstanding once 'G' or 'Q' has answered, so a drain is
-// satisfied the moment it is asked and there is no timeout to honour.
+// Nothing is outstanding once 'G' has answered, so a drain is satisfied the
+// moment it is asked and there is no timeout to honour.
 static grx_status uart_drain(grx_transport *t, uint32_t timeout_ms)
 {
     (void)t;
@@ -575,7 +541,6 @@ grx_status grx_uart_create(uint32_t baud, grx_transport **out)
     u->base.upload   = uart_upload;
     u->base.download = uart_download;
     u->base.gemm     = uart_gemm;
-    u->base.batch    = uart_batch;
     u->base.drain    = uart_drain;
     u->base.advance  = NULL;
     u->base.ctx      = NULL;

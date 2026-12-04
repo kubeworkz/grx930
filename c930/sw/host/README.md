@@ -121,7 +121,9 @@ the firmware's boot banner, which `open()` drains with a flush.
 
 `tests/test_i1_gemm_cmd.c` runs I2-I4 over the same pty firmware. `'G'`
 numbers `prec M N K` and replies `C[M*N*4]` then `'A'`; `'Q'` adds a 16-bit
-`K` and a count and replies one byte. The driver's `grx_npu_submit()` uses
+`K` and a count and replies one byte. No driver path batches identical
+GEMMs, so `'Q'` has no seam hook: I3 writes that frame itself, as U2-U4
+write theirs. The driver's `grx_npu_submit()` uses
 `'G'`, and on this carrier it requires the firmware's fixed A/B/C bases
 (`0x9000`/`0x9400`/`0x9800`) because the command has no way to be told
 others. The firmware writes C into C's DDR and streams it; the carrier
