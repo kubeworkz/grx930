@@ -3,13 +3,13 @@
 This document answers: *What does the grxcp team need to build, what has the
 c930 team delivered, and what remains to close Phase 7?*
 
-## Current state (as of 3070806 / d78ec6b)
+## Current state (as of `7a2d298` for the shim; defect fixes at 3070806 / d78ec6b)
 
 ### What c930 has delivered
 
 | Deliverable | Status | Location |
 |-------------|--------|----------|
-| NPU DPI shim (register-model-accurate) | ✅ Complete, all 5 defects fixed | `sim/npu_dpi_shim.c/h` |
+| NPU DPI shim (register-model-accurate) | ✅ Complete, all 5 defects fixed; command queue modelled at `7a2d298` (`START` while busy queues, `QUEUE_STAT` reads occupancy) | `sim/npu_dpi_shim.c/h` |
 | Verilator build target (cycle-accurate RTL sim) | ✅ Works, boots firmware | `make verilate-grxcp` |
 | NPU DPI wrapper (Verilator C++ interface) | ✅ Complete | `sim/npu_dpi.h/cc` |
 | Grxcp integration reference test | ✅ Complete | `sim/tb_grxcp_ref.cc` |
@@ -236,6 +236,7 @@ at 60K cycles/sec).
 | Device model seam | grxcp | Medium | Yes — can't attach shim to enumerated device |
 | Backend field derivation | grxcp | Low | Yes — would report shim as silicon |
 | Shim defect fixes | c930 ✅ Done | — | — |
+| Shim command-queue model (`7a2d298`) | c930 ✅ Done | — | — |
 | STATUS.BUSY confirmation | c930 ✅ Done | — | — |
 | CYCLE_COUNT width answer | c930 ✅ Done | — | — |
 | Architecture doc updates | c930 ✅ Done | — | — |

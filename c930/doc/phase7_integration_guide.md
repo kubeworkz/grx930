@@ -85,6 +85,13 @@ npu_dpi_csr_write(NPU_CSR_CTRL, 1);
 The waits below assume **one command in flight** (submit → wait → read).
 That is the flow grxcp uses today and it is always correct.
 
+The shim models the queue as of `7a2d298` (see
+`doc/grxcp_shim_fix_response.md`, "Revisions"): `QUEUE_STAT` reads real
+occupancy and a `START` written while a GEMM runs is queued, so the batched
+drain below can be exercised against the model, not only on the RTL. A
+`START` written while the FIFO is full is dropped with no error bit, so
+check `QUEUE_STAT.full` (bit 4) before submitting.
+
 If you queue several GEMMs before waiting, do **not** poll DONE then BUSY:
 `STATUS.DONE` is a latched level cleared only by a START write (it goes 1
 after the first queued GEMM finishes and stays 1, so it cannot identify the

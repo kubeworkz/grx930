@@ -3,6 +3,55 @@
 Fixed at `3070806` ("Fix 5 defects in NPU DPI shim found by grxcp team").
 All five defects reproduced and fixed. Seven smoke tests pass.
 
+The shim has moved since. The revision index is here so a host vendoring
+`sim/npu_dpi_shim.c` can tell which behaviour it has; the five fixes below
+are unchanged.
+
+## Revisions
+
+| Commit | Change |
+|---|---|
+| `7a2d298` | The command queue is modelled. **A `START` while a GEMM runs is queued, not ignored**, and `QUEUE_STAT`/`QUEUE_MAX` read real values. See below. |
+| `3070806` | The five defect fixes this document answers for. |
+
+### `7a2d298` — the command queue
+
+Until this revision the model had no FIFO: `QUEUE_STAT` (`0x38`) read zero at
+every occupancy, and a `CTRL.START` written while a GEMM was running was
+ignored. That was not the RTL's behaviour, and it made the two rules a driver
+lives by impossible to exercise against the model.
+
+The shim now models `c930_npu_csr.sv`'s queue:
+
+- `CTRL.START` snapshots DIM_M/N/K, A/B/C_BASE and PREC into a four-deep FIFO
+  (`NPU_CMD_QUEUE_DEPTH`). With the engine idle and the FIFO empty the
+  command dispatches immediately, as before.
+- **A `START` while a GEMM runs is now queued, not ignored.** A host that
+  relied on the old single-command behaviour will see the second command run
+  after the first, on the registers it was submitted with.
+- A `START` written against a **full** FIFO is silently dropped: no `ERROR`
+  bit, no queue slot, and it still clears `DONE` (the RTL's CTRL write does
+  that unconditionally). `QUEUE_STAT.full` is the only warning there is —
+  gap G2, and why a driver must pre-check it.
+- `QUEUE_STAT` (`0x38`) reports `[3:0]` occupancy and `[4]` full; `QUEUE_MAX`
+  (`0x3C`) reports the depth (4).
+- After a completion the next command dispatches **one cycle later**, so the
+  model has the dispatch bubble the completion contract describes: `DONE`
+  set, `BUSY` clear, occupancy non-zero. A host polling `DONE` then `BUSY`
+  will call a batch finished there; the correct predicate is
+  `QUEUE_STAT.occupancy == 0 && STATUS.BUSY == 0`.
+
+Unchanged: a single command's timing (two pipeline-fill cycles, then the
+cycle model), the STATUS bits, the DDR bounds and refusal behaviour, the
+precision paths, the counter indices and the PTA block.
+
+Checked against: `make shim_test` (the array build's smoke test, and 56 checks
+in the tile build — every impaired GEMM's C compared with `pta_gemm()`, plus
+the refusal cases), `make bulk_test`, and the route A host tests in
+`c930/sw/host` — A1 (31 checks) and A3/A4 (44 checks), the latter filling the
+FIFO, refusing a sixth submission, stepping the model into the bubble and
+showing the silent drop.
+
 ## Answers to your open questions
 
 ### 1. Is `CYCLE_COUNT` 64-bit in `c930_npu_csr.sv`?
