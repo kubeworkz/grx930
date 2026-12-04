@@ -47,6 +47,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "c930_npu_driver.h"
 #include "grx_bulk.h"
 #include "grx_npu.h"
 #include "grx_uart.h"
@@ -573,22 +574,76 @@ static void test_u5(void)
           raw[0] == '1' && raw[1] == 'D' && raw[2] == 'R' && raw[3] == 'G');
 
     // No register window on this carrier, so there is no CAPS to report and
-    // no CSR to read -- and submit, which is CSR traffic, cannot work.  That
-    // is the state of the UART path, not a property of this firmware.
+    // no CSR to read.  That is the state of the UART path, not a property
+    // of this firmware.
     check("U5: no caps without a register window",
           grx_npu_get_caps(m.l.n) == NULL);
     check_status("U5: a CSR read is unsupported over UART",
                  grx_npu_read_csr(m.l.n, 0x04u, &v), GRX_E_UNSUPPORTED);
 
-    memset(&g, 0, sizeof g);
-    g.m = 2u;
-    g.n = 2u;
-    g.k = 2u;
-    g.a_base = 0x8000u;
-    g.b_base = 0x8800u;
-    g.c_base = 0x9000u;
-    check_status("U5: submit is unsupported over UART, not silently dropped",
-                 grx_npu_submit(m.l.n, &g), GRX_E_UNSUPPORTED);
+    // The command path is wired (G4's 'G'): submit runs the firmware's GEMM
+    // on the fixed A/B/C buffers and returns when it has completed, so this
+    // is a round trip through the pty in both directions, not an error.
+    {
+        const uint32_t gm = 2u, gn = 2u, gk = 3u;
+        const uint8_t a[2 * 3] = { 1, 2, 3, 4, 5, 6 };
+        const uint8_t b[3 * 2] = { 7, 8, 9, 10, 11, 12 };
+        int32_t want[4], got[4];
+        uint32_t page[GRX_COMP_WORDS];
+        uint32_t seq0;
+        uint32_t r, c, i;
+
+        for (r = 0; r < gm; r++) {
+            for (c = 0; c < gn; c++) {
+                want[r * gn + c] = 0;
+                for (i = 0; i < gk; i++)
+                    want[r * gn + c] += a[r * gk + i] * b[i * gn + c];
+            }
+        }
+
+        check_status("U5: the completion page reads",
+                     grx_npu_download(m.l.n, GRX_COMP_ADDR, page,
+                                      (uint32_t)sizeof page), GRX_OK);
+        seq0 = page[GRX_COMP_W_SEQ];
+
+        memset(&g, 0, sizeof g);
+        g.m = gm;
+        g.n = gn;
+        g.k = gk;
+        g.a_base = GRX_GEMM_A_ADDR;
+        g.b_base = GRX_GEMM_B_ADDR;
+        g.c_base = GRX_GEMM_C_ADDR;
+        g.prec = NPU_PREC_INT8;
+
+        check_status("U5: A is preloaded",
+                     grx_npu_upload(m.l.n, GRX_GEMM_A_ADDR, a, sizeof a), GRX_OK);
+        check_status("U5: B is preloaded",
+                     grx_npu_upload(m.l.n, GRX_GEMM_B_ADDR, b, sizeof b), GRX_OK);
+
+        check_status("U5: submit runs 'G' and completes",
+                     grx_npu_submit(m.l.n, &g), GRX_OK);
+
+        check_status("U5: the page reads after the command",
+                     grx_npu_download(m.l.n, GRX_COMP_ADDR, page,
+                                      (uint32_t)sizeof page), GRX_OK);
+        check("U5: seq advanced by one", page[GRX_COMP_W_SEQ] == seq0 + 1u);
+        check("U5: STATUS says DONE and not ERROR",
+              (page[GRX_COMP_W_STATUS] & 0x2u) != 0u &&
+              (page[GRX_COMP_W_STATUS] & 0x4u) == 0u);
+        check("U5: the counters counted the MACs",
+              page[GRX_COMP_W_OPS] == gm * gn * gk);
+
+        memset(got, 0, sizeof got);
+        check_status("U5: C reads back",
+                     grx_npu_download(m.l.n, GRX_GEMM_C_ADDR, got,
+                                      (uint32_t)sizeof got), GRX_OK);
+        check("U5: C is A x B", memcmp(want, got, sizeof want) == 0);
+
+        // The command path completes before it answers, so nothing is left
+        // outstanding and a drain is a no-op rather than a CSR poll.
+        check_status("U5: a drain after the command is a no-op",
+                     grx_npu_drain(m.l.n, 1000u), GRX_OK);
+    }
 
     model_stop(&m, NULL);
 }

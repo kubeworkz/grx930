@@ -22,6 +22,7 @@ make test       # A1 and A3/A4 against sim/npu_dpi_shim.c, then U1-U6
 | `tests/test_a1.c` | acceptance test A1 (enumerate) |
 | `tests/test_a3_batch.c` | acceptance tests A3/A4 (batch completion, queue full) |
 | `tests/test_u1_uart.c` | acceptance tests U1-U6 (G3 bulk over the UART carrier) |
+| `tests/test_i1_gemm_cmd.c` | acceptance tests I2-I4 ('G'/'Q' and the completion page) |
 | `tests/uart_fw_sim.c` | the firmware those tests talk to, forked onto a pty |
 
 Two rules are the point of the command engine, and both are the RTL's
@@ -43,10 +44,12 @@ UART carrier returns `GRX_E_UNSUPPORTED`, because the G3 firmware has no
 register command. Over UART the CSR layer is therefore the descriptor page
 at `0x9C00` (read with `'D'`) and the completion page at `0x9E00`, and
 `grx_npu_enumerate()` leaves `caps_valid = 0` rather than inventing a
-geometry. That is a property of the v1 carrier, not a stub. It also means
-the GEMM path has no way to reach the device over UART yet: the firmware
-answers to `'G'`/`'Q'`, not to register writes, and `grx_npu_submit()` over
-this carrier is therefore `GRX_E_UNSUPPORTED` — asserted, not hidden.
+geometry. That is a property of the v1 carrier, not a stub. What is
+missing there is the register window, not the GEMM: `'G'` and `'Q'` are the
+command path, so `grx_npu_submit()` over this carrier runs the firmware's
+GEMM on its fixed A/B/C buffers and returns only when the device has
+completed it, `grx_npu_drain()` has nothing outstanding to wait for, and
+the completion page at `0x9E00` is read with `'D'`.
 
 ## What A1 covers, and what it does not
 
@@ -98,7 +101,8 @@ pty in a forked child. The driver on the other end is the real
   interpreted correctly — the property that makes the framing two-phase;
 - **U5** `'D'` of `0x9C00` yields `GRD1`, version 1, protocol 2 and the
   MAX_M/N/K the firmware was built with (no register window on this carrier,
-  so no caps, and `submit` is `GRX_E_UNSUPPORTED`);
+  so no caps, while `submit` runs `'G'` and the round trip returns
+  C = A x B);
 - **U6** 16 KB at `0xA000` uploads in 64 chunks and reads back identical at
   both 115200 and 921600, with the simulator confirming it saw exactly 64
   `'U'` and 64 `'D'` commands.
@@ -109,10 +113,24 @@ image larger than 256 bytes was refused as `GRX_E_CHUNK` and the split loop
 below the check could never run. They now validate the span once and split.
 
 What these tests cannot show: a pty has no baud rate, so no timing claim
-follows from them (A8 still needs a board); the simulator does not send the
-firmware's boot banner, which `open()` drains with a flush; and the 'G'/'Q'
-GEMM command path is not modelled, because the carrier has no way to issue
-it yet.
+follows from them (A8 still needs a board); and the simulator does not send
+the firmware's boot banner, which `open()` drains with a flush.
+
+## G4's command path: run on the UART carrier
+
+`tests/test_i1_gemm_cmd.c` runs I2-I4 over the same pty firmware. `'G'`
+numbers `prec M N K` and replies `C[M*N*4]` then `'A'`; `'Q'` adds a 16-bit
+`K` and a count and replies one byte. The driver's `grx_npu_submit()` uses
+`'G'`, and on this carrier it requires the firmware's fixed A/B/C bases
+(`0x9000`/`0x9400`/`0x9800`) because the command has no way to be told
+others, then returns C into C's DDR. It is synchronous: the command returns
+only after the device completed, so there is no host-side FIFO to guard and
+nothing left for `grx_npu_drain()` to wait for.
+
+The firmware's refusal is the text `"ERR_DIM"` + `'E'`, which a host with
+M*N > 0 cannot tell from C. With M*N == 0 the refusal is unambiguous,
+which is why I4 uses M=0; the driver refuses such a frame before the wire,
+so only a narrower firmware than its own descriptor can produce it.
 
 Not here yet, by design:
 

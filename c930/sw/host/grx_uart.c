@@ -23,6 +23,10 @@
 // (tests/uart_fw_sim.c).  A pty has no baud rate, so they test the
 // framing and the CRC and say nothing about wire timing: A8 still needs a
 // board.  This carrier has no register window.
+//
+// The GEMM command path is G4's 'G' and 'Q': submit runs the firmware's
+// command on its fixed A/B/C buffers, and completes before it answers, so
+// nothing here reads a CSR and nothing is left outstanding to drain.
 // -----------------------------------------------------------------------------
 
 #define _POSIX_C_SOURCE 200809L
@@ -164,6 +168,48 @@ static grx_status error_reply(grx_uart *u, uint32_t deadline)
 
     hi = hex_digit(rest[7]);
     lo = hex_digit(rest[8]);
+    if (hi < 0 || lo < 0)
+        return GRX_E_PROTO;
+    code = hi * 16 + lo;
+
+    switch (code) {
+        case GRX_BULK_ERR_RANGE: return GRX_E_RANGE;
+        case GRX_BULK_ERR_CRC:   return GRX_E_CRC;
+        case GRX_BULK_ERR_CHUNK: return GRX_E_CHUNK;
+        default:                 return GRX_E_DEVICE;
+    }
+}
+
+// The command path's errors.  The leading 'E' has been read, and what is
+// left depends on the code: a refused GEMM is "RR_DIM" + 'E', while a bulk
+// reply is "RR_BULK" + two hex digits + 'E'.
+static grx_status command_error(grx_uart *u, uint32_t deadline)
+{
+    uint8_t head[6];
+    uint8_t tail[4];   // 'K', two hex digits, 'E'
+    grx_status st;
+    int hi, lo, code;
+
+    if ((st = read_exact(u, head, sizeof head, deadline)) != GRX_OK)
+        return st;
+
+    if (memcmp(head, "RR_DIM", sizeof head) == 0) {
+        uint8_t end;
+
+        if ((st = read_exact(u, &end, 1, deadline)) != GRX_OK)
+            return st;
+        return (end == 'E') ? GRX_E_ARG : GRX_E_PROTO;
+    }
+    if (memcmp(head, "RR_BUL", sizeof head) != 0)
+        return GRX_E_PROTO;
+
+    if ((st = read_exact(u, tail, sizeof tail, deadline)) != GRX_OK)
+        return st;
+    if (tail[0] != 'K' || tail[3] != 'E')
+        return GRX_E_PROTO;
+
+    hi = hex_digit(tail[1]);
+    lo = hex_digit(tail[2]);
     if (hi < 0 || lo < 0)
         return GRX_E_PROTO;
     code = hi * 16 + lo;
@@ -355,6 +401,101 @@ static grx_status uart_download(grx_transport *t, uint32_t addr,
     return (crc == wire) ? GRX_OK : GRX_E_CRC;
 }
 
+// G4's 'G': prec M N K -> C[M*N*4] then 'A', or "ERR_DIM" + 'E'.  The
+// firmware runs the command on its own fixed buffers and returns only when
+// the GEMM has completed, which is why submit has nothing left to drain.
+static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
+                            uint32_t n, uint32_t k, void *c_out)
+{
+    grx_uart *u = (grx_uart *)t;
+    uint32_t deadline = grx_npu_now_ms() + u->timeout_ms;
+    uint8_t cmd[5], reply;
+    uint8_t *p = (uint8_t *)c_out;
+    uint64_t c_bytes = (uint64_t)m * (uint64_t)n * 4u;
+    grx_status st;
+
+    if (prec > 0xFFu || m > 0xFFu || n > 0xFFu || k > 0xFFu)
+        return GRX_E_ARG;
+    if (c_bytes > 0u && !p)
+        return GRX_E_ARG;
+
+    cmd[0] = 'G';
+    cmd[1] = (uint8_t)prec;
+    cmd[2] = (uint8_t)m;
+    cmd[3] = (uint8_t)n;
+    cmd[4] = (uint8_t)k;
+
+    if ((st = write_exact(u, cmd, sizeof cmd, deadline)) != GRX_OK)
+        return st;
+
+    // With M*N == 0 the reply carries no C, so a refusal is unambiguous.
+    // With M*N > 0 the firmware's "ERR_DIM" cannot be told from C, so a
+    // refusal desyncs and is a protocol error here -- it cannot happen with
+    // a truthful descriptor, whose limits are the firmware's own.
+    if (c_bytes == 0u) {
+        if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
+            return st;
+        if (reply == 'A')
+            return GRX_OK;
+        if (reply == 'E')
+            return command_error(u, deadline);
+        return GRX_E_PROTO;
+    }
+
+    if ((st = read_exact(u, p, (size_t)c_bytes, deadline)) != GRX_OK)
+        return st;
+    if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
+        return st;
+
+    // C has already arrived, so this byte cannot begin an error reply.
+    if (reply != 'A')
+        return GRX_E_PROTO;
+    return GRX_OK;
+}
+
+// G4's 'Q': prec M N K_lo K_hi count -> one 'A' when all `count` completed,
+// or a bare 'E' when the engine flagged an error.  It runs on the F0 buffers
+// and returns C through DDR, not on the wire.
+static grx_status uart_batch(grx_transport *t, uint32_t prec, uint32_t m,
+                              uint32_t n, uint32_t k, uint32_t count)
+{
+    grx_uart *u = (grx_uart *)t;
+    uint32_t deadline = grx_npu_now_ms() + u->timeout_ms;
+    uint8_t cmd[7], reply;
+    grx_status st;
+
+    if (prec > 0xFFu || m > 0xFFu || n > 0xFFu || count > 0xFFu ||
+        k > 0xFFFFu)
+        return GRX_E_ARG;
+
+    cmd[0] = 'Q';
+    cmd[1] = (uint8_t)prec;
+    cmd[2] = (uint8_t)m;
+    cmd[3] = (uint8_t)n;
+    cmd[4] = (uint8_t)(k & 0xFFu);
+    cmd[5] = (uint8_t)(k >> 8);
+    cmd[6] = (uint8_t)count;
+
+    if ((st = write_exact(u, cmd, sizeof cmd, deadline)) != GRX_OK)
+        return st;
+    if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
+        return st;
+
+    if (reply == 'A')
+        return GRX_OK;
+    // 'Q' has no error string: a bare 'E' is the engine's error.
+    return (reply == 'E') ? GRX_E_DEVICE : GRX_E_PROTO;
+}
+
+// Nothing is outstanding once 'G' or 'Q' has answered, so a drain is
+// satisfied the moment it is asked and there is no timeout to honour.
+static grx_status uart_drain(grx_transport *t, uint32_t timeout_ms)
+{
+    (void)t;
+    (void)timeout_ms;
+    return GRX_OK;
+}
+
 grx_status grx_uart_create(uint32_t baud, grx_transport **out)
 {
     grx_uart *u;
@@ -377,6 +518,9 @@ grx_status grx_uart_create(uint32_t baud, grx_transport **out)
     u->base.write32  = uart_write32;
     u->base.upload   = uart_upload;
     u->base.download = uart_download;
+    u->base.gemm     = uart_gemm;
+    u->base.batch    = uart_batch;
+    u->base.drain    = uart_drain;
     u->base.advance  = NULL;
     u->base.ctx      = NULL;
 

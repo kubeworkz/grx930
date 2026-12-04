@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Gridworkz
+// -----------------------------------------------------------------------------
+// test_i1_gemm_cmd.c -- G4's command path over the UART carrier.
+//
+//   I2  one completion  one 'G' via submit; seq +1, DONE not ERROR, counters
+//                       non-zero, and C is A x B
+//   I3  batch           'Q' count=8; seq +8, QUEUE_STAT == 0, C is A x B
+//   I4  refusal         a 'G' with M=0; seq unchanged, ERROR set, next 'G'
+//                       completes
+//
+// The peer is tests/uart_fw_sim.c, which answers 'G' and 'Q' as
+// sw/firmware/uart_gemm_test.c does -- it programs the fixed A/B/C buffers,
+// computes C = A x B, streams C then ACKs, and appends the completion page
+// before the ACK.  The driver is the real grx_uart.c on the slave side of a
+// pty, so the commands and C cross a tty line discipline.
+//
+// I4 is only unambiguous with M*N == 0: the firmware's refusal is the bare
+// text "ERR_DIM" + 'E', which a host with M*N > 0 cannot tell from the C
+// bytes.  That cannot happen with a truthful descriptor, whose limits are the
+// firmware's own, and the driver refuses such a frame before the wire.
+// -----------------------------------------------------------------------------
+
+#include <stdio.h>
+#include <string.h>
+
+#include "c930_npu_driver.h"
+#include "grx_bulk.h"
+#include "grx_npu.h"
+#include "grx_uart.h"
+#include "uart_fw_sim.h"
+
+// 'Q' runs on the F0 feed buffers, not on 'G's (sw/firmware/uart_gemm_test.c).
+#define F0_A_ADDR 0x8000u
+#define F0_B_ADDR 0xC000u
+#define F0_C_ADDR 0xC800u
+
+#define STATUS_DONE  0x2u
+#define STATUS_ERROR 0x4u
+
+static int checks;
+static int failures;
+
+static void check(const char *what, int ok)
+{
+    checks++;
+    if (!ok)
+        failures++;
+    printf("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
+}
+
+static void check_status(const char *what, grx_status got, grx_status want)
+{
+    int ok = (got == want);
+
+    if (!ok)
+        printf("       got %s, wanted %s\n",
+               grx_status_name(got), grx_status_name(want));
+    check(what, ok);
+}
+
+typedef struct {
+    char path[128];
+    grx_transport *t;
+    grx_npu *n;
+    uart_fw fw;
+} model;
+
+static int model_start(model *m)
+{
+    memset(m, 0, sizeof *m);
+
+    if (uart_fw_spawn(&m->fw, m->path, sizeof m->path, UART_FW_NORMAL) != 0) {
+        check("the pty firmware simulator starts", 0);
+        return 0;
+    }
+    if (grx_uart_create(115200u, &m->t) != GRX_OK) {
+        check("the UART carrier is created", 0);
+        (void)uart_fw_stop(&m->fw, NULL);
+        return 0;
+    }
+    grx_uart_set_timeout(m->t, 1500u);
+
+    if (grx_npu_open(&m->n, m->t, m->path) != GRX_OK) {
+        check("the driver opens the pty", 0);
+        grx_uart_destroy(m->t);
+        (void)uart_fw_stop(&m->fw, NULL);
+        return 0;
+    }
+    return 1;
+}
+
+static void model_stop(model *m)
+{
+    grx_npu_close(m->n);
+    grx_uart_destroy(m->t);
+    (void)uart_fw_stop(&m->fw, NULL);
+}
+
+// A = 2x3, B = 3x2, so C = 2x2 and the MAC count is 12.
+static const uint8_t a[6] = { 1, 2, 3, 4, 5, 6 };
+static const uint8_t b[6] = { 7, 8, 9, 10, 11, 12 };
+
+static void reference(int32_t c[4])
+{
+    uint32_t r, col, i;
+
+    for (r = 0; r < 2u; r++) {
+        for (col = 0; col < 2u; col++) {
+            c[r * 2u + col] = 0;
+            for (i = 0; i < 3u; i++)
+                c[r * 2u + col] += a[r * 3u + i] * b[i * 2u + col];
+        }
+    }
+}
+
+static int page_read(grx_npu *n, uint32_t page[GRX_COMP_WORDS])
+{
+    return grx_npu_download(n, GRX_COMP_ADDR, page,
+                            (uint32_t)sizeof(uint32_t) * GRX_COMP_WORDS) == GRX_OK;
+}
+
+// ---- I2, I3 and I4 on one firmware ----------------------------------------
+
+int main(void)
+{
+    model m;
+    int32_t want[4], got[4];
+    uint32_t page[GRX_COMP_WORDS];
+    uint32_t seq0;
+    grx_npu_gemm g;
+
+    printf("I2-I4: the 'G'/'Q' command path over the UART carrier\n");
+
+    reference(want);
+
+    if (!model_start(&m))
+        return 1;
+
+    check_status("I2: enumerate over UART",
+                 grx_npu_enumerate(m.n, 2000u), GRX_OK);
+
+    check_status("I2: A is preloaded",
+                 grx_npu_upload(m.n, GRX_GEMM_A_ADDR, a, sizeof a), GRX_OK);
+    check_status("I2: B is preloaded",
+                 grx_npu_upload(m.n, GRX_GEMM_B_ADDR, b, sizeof b), GRX_OK);
+
+    check("I2: the completion page reads", page_read(m.n, page));
+    seq0 = page[GRX_COMP_W_SEQ];
+
+    memset(&g, 0, sizeof g);
+    g.m = 2u;
+    g.n = 2u;
+    g.k = 3u;
+    g.a_base = GRX_GEMM_A_ADDR;
+    g.b_base = GRX_GEMM_B_ADDR;
+    g.c_base = GRX_GEMM_C_ADDR;
+    g.prec = NPU_PREC_INT8;
+
+    check_status("I2: one 'G' completes through submit",
+                 grx_npu_submit(m.n, &g), GRX_OK);
+
+    check("I2: the page reads after it", page_read(m.n, page));
+    check("I2: seq advanced by one", page[GRX_COMP_W_SEQ] == seq0 + 1u);
+    check("I2: STATUS has DONE and not ERROR",
+          (page[GRX_COMP_W_STATUS] & STATUS_DONE) != 0u &&
+          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) == 0u);
+    check("I2: the counters counted the MACs",
+          page[GRX_COMP_W_OPS] == 12u && page[GRX_COMP_W_IRQ] == 1u);
+
+    memset(got, 0, sizeof got);
+    check_status("I2: C reads back",
+                 grx_npu_download(m.n, GRX_GEMM_C_ADDR, got, sizeof got),
+                 GRX_OK);
+    check("I2: C is A x B", memcmp(want, got, sizeof want) == 0);
+
+    // ---- I3: a batch ------------------------------------------------------
+
+    check_status("I3: A is preloaded onto the F0 buffer",
+                 grx_npu_upload(m.n, F0_A_ADDR, a, sizeof a), GRX_OK);
+    check_status("I3: B is preloaded onto the F0 buffer",
+                 grx_npu_upload(m.n, F0_B_ADDR, b, sizeof b), GRX_OK);
+
+    seq0 = page[GRX_COMP_W_SEQ];
+    check_status("I3: 'Q' count=8 completes as one ACK",
+                 m.t->batch(m.t, NPU_PREC_INT8, 2u, 2u, 3u, 8u), GRX_OK);
+
+    check("I3: the page reads after the batch", page_read(m.n, page));
+    check("I3: seq advanced by eight", page[GRX_COMP_W_SEQ] == seq0 + 8u);
+    check("I3: QUEUE_STAT is back to zero", page[GRX_COMP_W_QUEUE] == 0u);
+
+    memset(got, 0, sizeof got);
+    check_status("I3: C reads back from the F0 buffer",
+                 grx_npu_download(m.n, F0_C_ADDR, got, sizeof got), GRX_OK);
+    check("I3: C is A x B", memcmp(want, got, sizeof want) == 0);
+
+    // ---- I4: a refused start is not a completion --------------------------
+
+    seq0 = page[GRX_COMP_W_SEQ];
+
+    check_status("I4: a 'G' with M=0 is refused as GRX_E_ARG",
+                 m.t->gemm(m.t, NPU_PREC_INT8, 0u, 2u, 3u, NULL), GRX_E_ARG);
+
+    check("I4: the page reads after the refusal", page_read(m.n, page));
+    check("I4: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);
+    check("I4: STATUS.ERROR is set",
+          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
+
+    check_status("I4: the next valid 'G' completes",
+                 grx_npu_submit(m.n, &g), GRX_OK);
+    check("I4: the page reads again", page_read(m.n, page));
+    check("I4: seq advanced by one", page[GRX_COMP_W_SEQ] == seq0 + 1u);
+    check("I4: and STATUS is DONE without ERROR",
+          (page[GRX_COMP_W_STATUS] & STATUS_DONE) != 0u &&
+          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) == 0u);
+
+    model_stop(&m);
+
+    printf("\n%d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

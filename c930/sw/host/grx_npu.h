@@ -40,6 +40,13 @@ extern "C" {
 // The 64 KB DDR model the descriptor must agree with (word 7).
 #define GRX_NPU_DDR_WINDOW 65536u
 
+// The GEMM command's fixed buffers (sw/firmware/uart_gemm_test.c).  A command
+// carrier runs 'G' on exactly these and cannot be told others; a
+// register-window carrier takes whatever grx_npu_gemm says.
+#define GRX_GEMM_A_ADDR 0x9000u
+#define GRX_GEMM_B_ADDR 0x9400u
+#define GRX_GEMM_C_ADDR 0x9800u
+
 // ---- Status ----------------------------------------------------------------
 
 typedef enum {
@@ -79,6 +86,19 @@ struct grx_transport {
                          const void *buf, uint32_t len);
     grx_status (*download)(grx_transport *t, uint32_t addr,
                            void *buf, uint32_t len);
+
+    // Command carriers, G4's 'G' and 'Q'.  They run on the firmware's own
+    // fixed buffers, and they return only after the device has completed, so
+    // there is no host-side FIFO to guard and nothing left to wait for.
+    //   gemm  one GEMM, with C written to c_out (M*N*4 bytes)
+    //   batch `count` identical GEMMs on the F0 buffers, then one ACK
+    //   drain nothing is outstanding, so it returns at once
+    // A register-window carrier leaves all three NULL and uses the CSR path.
+    grx_status (*gemm)(grx_transport *t, uint32_t prec, uint32_t m,
+                       uint32_t n, uint32_t k, void *c_out);
+    grx_status (*batch)(grx_transport *t, uint32_t prec, uint32_t m,
+                        uint32_t n, uint32_t k, uint32_t count);
+    grx_status (*drain)(grx_transport *t, uint32_t timeout_ms);
 
     // Optional: advance a model by `cycles` (the DPI shim needs it; a real
     // carrier leaves it NULL, because the device advances itself).

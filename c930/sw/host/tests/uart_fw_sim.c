@@ -40,8 +40,23 @@
 #define FW_MAX_N 12u
 #define FW_MAX_K 16u
 
+// The GEMM command's fixed buffers and the 'Q' feed buffers
+// (sw/firmware/uart_gemm_test.c).
+#define FW_GEMM_A 0x9000u
+#define FW_GEMM_B 0x9400u
+#define FW_GEMM_C 0x9800u
+#define FW_F0_A   0x8000u
+#define FW_F0_B   0xC000u
+#define FW_F0_C   0xC800u
+
+// STATUS bits (c930_npu_csr.sv).  DONE is a latch, ERROR sticks until the
+// next START, which is why the page's word 3 is a snapshot, not a poll.
+#define FW_STATUS_DONE  0x2u
+#define FW_STATUS_ERROR 0x4u
+
 static uint32_t fw_ddr[FW_DDR_SIZE / 4u];
 static uart_fw_stats fw_stats;
+static uint32_t fw_seq, fw_ops, fw_irq, fw_status;
 
 static uint8_t *ddr(void)
 {
@@ -186,6 +201,67 @@ static void fw_descriptor(void)
     d[GRX_DESC_W_C]        = 0x9000u;
 }
 
+// ---- Completion page (G4) --------------------------------------------------
+
+static void fw_publish(void)
+{
+    uint32_t *p = fw_ddr + GRX_COMP_ADDR / 4u;
+
+    p[GRX_COMP_W_MAGIC]   = GRX_COMP_MAGIC;
+    p[GRX_COMP_W_VERSION] = GRX_COMP_VERSION;
+    p[GRX_COMP_W_SEQ]     = fw_seq;
+    p[GRX_COMP_W_STATUS]  = fw_status;
+    p[GRX_COMP_W_OPS]     = fw_ops;
+    p[GRX_COMP_W_CYCLE]   = fw_irq * 4u;
+    p[GRX_COMP_W_STALL]   = 0u;
+    p[GRX_COMP_W_QUEUE]   = 0u;
+    p[GRX_COMP_W_IRQ]     = fw_irq;
+    p[GRX_COMP_W_SPUR]    = 0u;
+}
+
+// One completed command appends its counters before the ACK, so a host that
+// has the ACK has a whole record (G4).
+static void fw_complete(uint32_t m, uint32_t n, uint32_t k, uint32_t count)
+{
+    fw_seq += count;
+    fw_ops += m * n * k * count;
+    fw_irq += count;
+    fw_status = FW_STATUS_DONE;
+    fw_publish();
+}
+
+// C = A x B, int8 row-major into the DDR model: A is M*K at a_addr, B is
+// K*N at b_addr and C is M*N int32 at c_addr, the layout the NPU DMA
+// expects (c930_npu_core.sv).  Returns 0 if a buffer leaves DDR, which is
+// what the hardware would fault on.
+static int gemm_compute(uint32_t m, uint32_t n, uint32_t k,
+                         uint32_t a_addr, uint32_t b_addr, uint32_t c_addr)
+{
+    const uint8_t *mem = ddr();
+    int32_t *out = (int32_t *)(void *)(fw_ddr + c_addr / 4u);
+    uint32_t r, c;
+
+    if (a_addr < GRX_BULK_START || (uint64_t)a_addr + (uint64_t)m * k > FW_DDR_SIZE)
+        return 0;
+    if (b_addr < GRX_BULK_START || (uint64_t)b_addr + (uint64_t)k * n > FW_DDR_SIZE)
+        return 0;
+    if (c_addr < GRX_BULK_START || (uint64_t)c_addr + (uint64_t)m * n * 4u > FW_DDR_SIZE)
+        return 0;
+
+    for (r = 0; r < m; r++) {
+        for (c = 0; c < n; c++) {
+            int32_t acc = 0;
+            uint32_t i;
+
+            for (i = 0; i < k; i++)
+                acc += (int32_t)(int8_t)mem[a_addr + r * k + i] *
+                       (int32_t)(int8_t)mem[b_addr + i * n + c];
+            out[r * n + c] = acc;
+        }
+    }
+    return 1;
+}
+
 // ---- The command loop ------------------------------------------------------
 
 static void fw_run(int fd, uart_fw_mode mode)
@@ -193,6 +269,7 @@ static void fw_run(int fd, uart_fw_mode mode)
     int fault_used = 0;
 
     fw_descriptor();
+    fw_publish();
 
     for (;;) {
         uint8_t cmd;
@@ -201,6 +278,64 @@ static void fw_run(int fd, uart_fw_mode mode)
 
         if (!rd(fd, &cmd, 1))
             return;
+
+        if (cmd == 'G') {
+            uint8_t prec, m, n, k;
+
+            if (!rd(fd, &prec, 1) || !rd(fd, &m, 1) ||
+                !rd(fd, &n, 1) || !rd(fd, &k, 1))
+                return;
+            if (m < 1u || m > FW_MAX_M || n < 1u || n > FW_MAX_N ||
+                k < 1u || k > FW_MAX_K ||
+                !gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
+                fw_status = FW_STATUS_ERROR;
+                fw_publish();
+                (void)wr(fd, "ERR_DIM", 7);
+                (void)wr(fd, "E", 1);
+                continue;
+            }
+
+            fw_complete(m, n, k, 1u);
+
+            // Stream C, then ACK: the host reads M*N*4 bytes and then 'A'.
+            if (!wr(fd, ddr() + FW_GEMM_C, m * n * 4u))
+                return;
+            if (!wr(fd, "A", 1))
+                return;
+            continue;
+        }
+
+        if (cmd == 'Q') {
+            uint8_t prec, m, n, klo, khi, count, i;
+            uint32_t kk;
+            int ok;
+
+            if (!rd(fd, &prec, 1) || !rd(fd, &m, 1) || !rd(fd, &n, 1) ||
+                !rd(fd, &klo, 1) || !rd(fd, &khi, 1) || !rd(fd, &count, 1))
+                return;
+            kk = (uint32_t)klo | ((uint32_t)khi << 8);
+
+            // The firmware's 'Q' does not check the dims; the engine would
+            // flag the error instead of running a shape it cannot take.
+            ok = (count == 0u) ||
+                 (m >= 1u && m <= FW_MAX_M && n >= 1u && n <= FW_MAX_N &&
+                  kk >= 1u && kk <= FW_MAX_K);
+            for (i = 0; ok && i < count; i++)
+                ok = gemm_compute(m, n, kk, FW_F0_A, FW_F0_B, FW_F0_C);
+
+            if (!ok) {
+                fw_status = FW_STATUS_ERROR;
+                fw_publish();
+                (void)wr(fd, "E", 1);
+                continue;
+            }
+
+            if (count > 0u)
+                fw_complete(m, n, kk, count);
+            if (!wr(fd, "A", 1))
+                return;
+            continue;
+        }
 
         if (cmd != 'U' && cmd != 'D') {
             fw_unknown(fd, cmd);

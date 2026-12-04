@@ -288,6 +288,27 @@ grx_status grx_npu_submit(grx_npu *n, const grx_npu_gemm *g)
         overlaps(g->b_base, b_bytes, g->c_base, c_bytes))
         return GRX_E_RANGE;
 
+    // A command carrier runs the firmware's 'G' on its fixed A/B/C buffers
+    // and cannot be told other bases.  It also completes before it answers,
+    // so there is no host-side FIFO to guard and no START to write.
+    if (n->t->gemm) {
+        uint8_t *c;
+
+        if (g->a_base != GRX_GEMM_A_ADDR || g->b_base != GRX_GEMM_B_ADDR ||
+            g->c_base != GRX_GEMM_C_ADDR)
+            return GRX_E_RANGE;
+
+        c = (uint8_t *)malloc(c_bytes);
+        if (!c)
+            return GRX_E_NOMEM;
+
+        st = n->t->gemm(n->t, g->prec, g->m, g->n, g->k, c);
+        if (st == GRX_OK)
+            st = grx_npu_upload(n, g->c_base, c, c_bytes);
+        free(c);
+        return st;
+    }
+
     // The guard: START against a full FIFO is lost with no error bit.
     if ((st = grx_npu_read_csr(n, 0x38u, &qs)) != GRX_OK)
         return st;
@@ -317,6 +338,11 @@ grx_status grx_npu_drain(grx_npu *n, uint32_t timeout_ms)
 
     if (!n)
         return GRX_E_ARG;
+
+    // A command carrier has its own completion: 'G' and 'Q' return only when
+    // the device has finished, so there is no register window to poll.
+    if (n->t->drain)
+        return n->t->drain(n->t, timeout_ms);
 
     deadline = grx_npu_now_ms() + timeout_ms;
 
