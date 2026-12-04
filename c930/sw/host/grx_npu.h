@@ -90,12 +90,13 @@ struct grx_transport {
     // Command carriers, G4's 'G' and 'Q'.  They run on the firmware's own
     // fixed buffers, and they return only after the device has completed, so
     // there is no host-side FIFO to guard and nothing left to wait for.
-    //   gemm  one GEMM, with C written to c_out (M*N*4 bytes)
+    //   gemm  one GEMM; the streamed C is consumed to keep the framing,
+    //         because the firmware has also written it into C's DDR
     //   batch `count` identical GEMMs on the F0 buffers, then one ACK
     //   drain nothing is outstanding, so it returns at once
     // A register-window carrier leaves all three NULL and uses the CSR path.
     grx_status (*gemm)(grx_transport *t, uint32_t prec, uint32_t m,
-                       uint32_t n, uint32_t k, void *c_out);
+                       uint32_t n, uint32_t k);
     grx_status (*batch)(grx_transport *t, uint32_t prec, uint32_t m,
                         uint32_t n, uint32_t k, uint32_t count);
     grx_status (*drain)(grx_transport *t, uint32_t timeout_ms);

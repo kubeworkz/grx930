@@ -402,21 +402,22 @@ static grx_status uart_download(grx_transport *t, uint32_t addr,
 }
 
 // G4's 'G': prec M N K -> C[M*N*4] then 'A', or "ERR_DIM" + 'E'.  The
-// firmware runs the command on its own fixed buffers and returns only when
-// the GEMM has completed, which is why submit has nothing left to drain.
+// firmware runs the command on its own fixed buffers, writes C into C's DDR
+// and streams it, and returns only when the GEMM has completed.  The stream
+// is consumed, because the trailing 'A' has to be read for the next command
+// to be framed; the caller reads C from DDR with 'D'.
 static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
-                            uint32_t n, uint32_t k, void *c_out)
+                            uint32_t n, uint32_t k)
 {
     grx_uart *u = (grx_uart *)t;
     uint32_t deadline = grx_npu_now_ms() + u->timeout_ms;
     uint8_t cmd[5], reply;
-    uint8_t *p = (uint8_t *)c_out;
+    uint8_t sink[GRX_BULK_CHUNK];
     uint64_t c_bytes = (uint64_t)m * (uint64_t)n * 4u;
+    uint64_t done = 0;
     grx_status st;
 
     if (prec > 0xFFu || m > 0xFFu || n > 0xFFu || k > 0xFFu)
-        return GRX_E_ARG;
-    if (c_bytes > 0u && !p)
         return GRX_E_ARG;
 
     cmd[0] = 'G';
@@ -442,8 +443,15 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
         return GRX_E_PROTO;
     }
 
-    if ((st = read_exact(u, p, (size_t)c_bytes, deadline)) != GRX_OK)
-        return st;
+    while (done < c_bytes) {
+        uint32_t take = (uint32_t)(c_bytes - done);
+
+        if (take > GRX_BULK_CHUNK)
+            take = GRX_BULK_CHUNK;
+        if ((st = read_exact(u, sink, take, deadline)) != GRX_OK)
+            return st;
+        done += take;
+    }
     if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
         return st;
 

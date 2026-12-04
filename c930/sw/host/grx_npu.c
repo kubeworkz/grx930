@@ -292,21 +292,14 @@ grx_status grx_npu_submit(grx_npu *n, const grx_npu_gemm *g)
     // and cannot be told other bases.  It also completes before it answers,
     // so there is no host-side FIFO to guard and no START to write.
     if (n->t->gemm) {
-        uint8_t *c;
-
         if (g->a_base != GRX_GEMM_A_ADDR || g->b_base != GRX_GEMM_B_ADDR ||
             g->c_base != GRX_GEMM_C_ADDR)
             return GRX_E_RANGE;
 
-        c = (uint8_t *)malloc(c_bytes);
-        if (!c)
-            return GRX_E_NOMEM;
-
-        st = n->t->gemm(n->t, g->prec, g->m, g->n, g->k, c);
-        if (st == GRX_OK)
-            st = grx_npu_upload(n, g->c_base, c, c_bytes);
-        free(c);
-        return st;
+        // C is already in C's DDR, written by the same command that streams
+        // it back; the carrier only drains that copy, and the caller reads C
+        // with grx_npu_download().
+        return n->t->gemm(n->t, g->prec, g->m, g->n, g->k);
     }
 
     // The guard: START against a full FIFO is lost with no error bit.

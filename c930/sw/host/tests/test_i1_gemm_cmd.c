@@ -199,7 +199,7 @@ int main(void)
     seq0 = page[GRX_COMP_W_SEQ];
 
     check_status("I4: a 'G' with M=0 is refused as GRX_E_ARG",
-                 m.t->gemm(m.t, NPU_PREC_INT8, 0u, 2u, 3u, NULL), GRX_E_ARG);
+                 m.t->gemm(m.t, NPU_PREC_INT8, 0u, 2u, 3u), GRX_E_ARG);
 
     check("I4: the page reads after the refusal", page_read(m.n, page));
     check("I4: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);

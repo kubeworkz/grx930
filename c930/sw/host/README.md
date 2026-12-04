@@ -123,9 +123,11 @@ numbers `prec M N K` and replies `C[M*N*4]` then `'A'`; `'Q'` adds a 16-bit
 `K` and a count and replies one byte. The driver's `grx_npu_submit()` uses
 `'G'`, and on this carrier it requires the firmware's fixed A/B/C bases
 (`0x9000`/`0x9400`/`0x9800`) because the command has no way to be told
-others, then returns C into C's DDR. It is synchronous: the command returns
-only after the device completed, so there is no host-side FIFO to guard and
-nothing left for `grx_npu_drain()` to wait for.
+others. The firmware writes C into C's DDR and streams it; the carrier
+drains that stream to keep the framing, so the caller reads C with
+`grx_npu_download()`. It is synchronous: the command returns only after
+the device completed, so there is no host-side FIFO to guard and nothing
+left for `grx_npu_drain()` to wait for.
 
 The firmware's refusal is the text `"ERR_DIM"` + `'E'`, which a host with
 M*N > 0 cannot tell from C. With M*N == 0 the refusal is unambiguous,
