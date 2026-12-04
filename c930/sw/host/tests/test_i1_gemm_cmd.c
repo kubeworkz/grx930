@@ -6,8 +6,10 @@
 //   I2  one completion  one 'G' via submit; seq +1, DONE not ERROR, counters
 //                       non-zero, and C is A x B
 //   I3  batch           a raw 'Q' count=8; seq +8, QUEUE_STAT == 0, C is A x B
-//                       (each GEMM writes over the last), and a refused 'Q'
-//                       with M=9 leaves seq, QUEUE_STAT and C as they were
+//                       (a start zeroes kt_reg and acc[], so each GEMM writes
+//                       over the last), and a 'Q' with M=9, K=17 or count=0
+//                       is refused before the FIFO: a bare 'E' with seq,
+//                       STATUS and C unchanged
 //   I4  refusal         a 'G' with M=0; seq unchanged, ERROR set, next 'G'
 //                       completes
 //
@@ -208,6 +210,47 @@ static int page_read(grx_npu *n, uint32_t page[GRX_COMP_WORDS])
                             (uint32_t)sizeof(uint32_t) * GRX_COMP_WORDS) == GRX_OK;
 }
 
+// A 'Q' the carrier must refuse: a bare 'E' before any dispatch, so the page's
+// seq and STATUS and the batch's C are all as they were.
+static void refuse_q(model *m, uint8_t mm, uint8_t nn, uint16_t k,
+                     uint8_t count, const char *what, const int32_t *want)
+{
+    uint32_t page[GRX_COMP_WORDS], seq0, status0;
+    int32_t got[4];
+    uint8_t cmd[7], reply;
+    char label[128];
+
+    check("I3: the page reads before a refusal", page_read(m->n, page));
+    seq0    = page[GRX_COMP_W_SEQ];
+    status0 = page[GRX_COMP_W_STATUS];
+
+    cmd[0] = 'Q';
+    cmd[1] = (uint8_t)NPU_PREC_INT8;
+    cmd[2] = mm;
+    cmd[3] = nn;
+    cmd[4] = (uint8_t)(k & 0xFFu);
+    cmd[5] = (uint8_t)(k >> 8);
+    cmd[6] = count;
+
+    snprintf(label, sizeof label, "I3: %s is refused with a bare 'E'", what);
+    check(label, raw_write(m->raw, cmd, sizeof cmd) &&
+                 raw_read(m->raw, &reply, 1) && reply == 'E');
+
+    check("I3: the page reads after the refusal", page_read(m->n, page));
+    snprintf(label, sizeof label, "I3: %s leaves seq unchanged", what);
+    check(label, page[GRX_COMP_W_SEQ] == seq0);
+    snprintf(label, sizeof label, "I3: %s leaves QUEUE_STAT zero", what);
+    check(label, page[GRX_COMP_W_QUEUE] == 0u);
+    snprintf(label, sizeof label, "I3: %s does not latch STATUS.ERROR", what);
+    check(label, page[GRX_COMP_W_STATUS] == status0);
+
+    memset(got, 0, sizeof got);
+    check_status("I3: C reads after a refusal",
+                 grx_npu_download(m->n, F0_C_ADDR, got, sizeof got), GRX_OK);
+    snprintf(label, sizeof label, "I3: %s leaves C untouched", what);
+    check(label, memcmp(want, got, sizeof got) == 0);
+}
+
 // ---- I2, I3 and I4 on one firmware ----------------------------------------
 
 int main(void)
@@ -307,37 +350,12 @@ int main(void)
 
     // ---- A refused 'Q' must not touch the batch's C ------------------------
 
-    seq0 = page[GRX_COMP_W_SEQ];
-
-    {
-        uint8_t cmd[7], reply;
-
-        cmd[0] = 'Q';
-        cmd[1] = (uint8_t)NPU_PREC_INT8;
-        cmd[2] = 9u;    // M beyond GEMM_MAX_M
-        cmd[3] = 2u;
-        cmd[4] = 3u;
-        cmd[5] = 0u;    // K_hi
-        cmd[6] = 1u;    // count
-
-        check("I3: a 'Q' beyond the limit is refused with a bare 'E'",
-              raw_write(m.raw, cmd, sizeof cmd) &&
-              raw_read(m.raw, &reply, 1) && reply == 'E');
-    }
-
-    check("I3: the page reads after the refusal", page_read(m.n, page));
-    check("I3: seq is unchanged by the refusal",
-          page[GRX_COMP_W_SEQ] == seq0);
-    check("I3: QUEUE_STAT stays zero after the refusal",
-          page[GRX_COMP_W_QUEUE] == 0u);
-    check("I3: STATUS.ERROR is set by the refusal",
-          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
-
-    memset(got, 0, sizeof got);
-    check_status("I3: C still reads from the F0 buffer after the refusal",
-                 grx_npu_download(m.n, F0_C_ADDR, got, sizeof got), GRX_OK);
-    check("I3: the refusal left C untouched",
-          memcmp(want, got, sizeof want) == 0);
+    // The firmware refuses these before the FIFO (uart_gemm_test.c
+    // handle_queue): M or K past the descriptor's limits, and count 0.  Since
+    // nothing dispatches, neither seq nor STATUS moves and C is left alone.
+    refuse_q(&m, 9u, 2u, 3u, 1u, "a 'Q' with M past the limit", want);
+    refuse_q(&m, 2u, 2u, 17u, 1u, "a 'Q' with K past sixteen", want);
+    refuse_q(&m, 2u, 2u, 3u, 0u, "a 'Q' with count zero", want);
 
     // ---- I4: a refused start is not a completion --------------------------
 

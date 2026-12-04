@@ -139,7 +139,7 @@ been executed. Until it has, no one should report the IRQ path as working.
 |---|---|---|---|
 | I1 | Build | firmware links for rv64imac, no new warnings | **pass** |
 | I2 | One completion | one `'G'`; `seq` +1, `STATUS` has DONE and not ERROR, counters non-zero | **run** — `tests/test_i1_gemm_cmd.c`, over the pty firmware |
-| I3 | Batch | `'Q' count=8`; `seq` +8, `QUEUE_STAT == 0`, C is A x B (a start zeroes `kt_reg` and `acc[]`, so each queued GEMM discards the last and nothing restores C), and a refused `'Q'` (M=9) sets ERROR while leaving `seq`, `QUEUE_STAT` and C unchanged | **run** — same test, a raw `'Q'` frame with count=8, since no driver path batches |
+| I3 | Batch | `'Q' count=8`; `seq` +8, `QUEUE_STAT == 0`, C is A x B (a start zeroes `kt_reg` and `acc[]`, so each queued GEMM discards the last and nothing restores C), and a `'Q'` with M=9, K=17 or count=0 is refused before the FIFO with a bare `'E'`, leaving `seq`, `QUEUE_STAT`, `STATUS` and C unchanged (nothing dispatches, so no ERROR latch) | **run** — same test, a raw `'Q'` frame with count=8, since no driver path batches |
 | I4 | No IRQ on refusal | a `'G'` with `M=0`; `seq` unchanged, `STATUS.ERROR` set, next valid `'G'` completes | **run** — same test, `M=0` |
 | I5 | Page is read-only | `'U'` to `0x9E00` returns code 1 and `seq` still reads back | not run |
 | I6 | Spurious counter | enable UART APLIC source deliberately in a bench build: claims land in word 9, not in `seq` | not run |

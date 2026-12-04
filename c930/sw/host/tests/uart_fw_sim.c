@@ -315,17 +315,19 @@ static void fw_run(int fd, uart_fw_mode mode)
                 return;
             kk = (uint32_t)klo | ((uint32_t)khi << 8);
 
-            // The firmware's 'Q' does not check the dims; the engine would
-            // flag the error instead of running a shape it cannot take.
-            ok = (count == 0u) ||
+            // A batch this build cannot take is refused before the FIFO,
+            // as sw/firmware/uart_gemm_test.c refuses it: count 0 ('A' for
+            // zero commands cannot be told from a completed batch) or a
+            // dimension past the descriptor's limits.  Nothing dispatches,
+            // so seq, STATUS and C stay as they were -- unlike a command
+            // the engine refused, which latches STATUS.ERROR.
+            ok = count >= 1u &&
                  (m >= 1u && m <= FW_MAX_M && n >= 1u && n <= FW_MAX_N &&
                   kk >= 1u && kk <= FW_MAX_K);
             for (i = 0; ok && i < count; i++)
                 ok = gemm_compute(m, n, kk, FW_F0_A, FW_F0_B, FW_F0_C);
 
             if (!ok) {
-                fw_status = FW_STATUS_ERROR;
-                fw_publish();
                 (void)wr(fd, "E", 1);
                 continue;
             }
