@@ -64,13 +64,13 @@ run_one () {
         esac
     fi
     mkdir -p "$out"
-    echo "===== $name ($top${defines:+, $defines}) $(date +%H:%M:%S)"
+    echo "===== $name ($top${defines:+, $defines}) cap ${cap}s $(date +%H:%M:%S)"
     OOC_DEFINES="$defines" OOC_GENERICS="$generics" timeout "$cap" vivado -mode batch -nojournal -notrace \
         -source synth_xilinx/ooc_synth.tcl \
         -log "$out/vivado.log" \
         -tclargs "$top" "$PART" "$PERIOD" "$out" "$@" 2>&1 \
       | grep -E "^REPORT |^ERROR" | sed "s/^/[$name] /"
-    echo "===== $name exit ${PIPESTATUS[0]} $(date +%H:%M:%S)"
+    echo "===== $name exit ${PIPESTATUS[0]} cap ${cap}s $(date +%H:%M:%S)"
 }
 
 case "$WHICH" in
