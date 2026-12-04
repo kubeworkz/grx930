@@ -8,7 +8,9 @@
 //   U2  CRC refusal     one flipped payload bit -> code 2, DDR unchanged
 //   U3  range refusal   0x7F00, 0x9C00, 0xF000 and a straddle -> code 1
 //   U4  chunk limit     len 257 -> code 3, the next command still correct
-//   U5  descriptor      'D' of 0x9C00 -> GRD1, v1, the built MAX_*
+//   U5  descriptor      'D' of 0x9C00 -> GRD1, v1, the built MAX_*,
+//                        and one 'G' via submit whose streamed C equals
+//                        the C that download returns from DDR
 //   U6  large image     16 KB in 64 chunks, back identical, at 115200/921600
 //
 // The carrier under test is the real grx_uart.c.  The peer is
@@ -247,6 +249,29 @@ static void raw_crc(int fd, uint16_t crc)
     b[0] = (uint8_t)(crc & 0xFFu);
     b[1] = (uint8_t)(crc >> 8);
     (void)raw_write_all(fd, b, sizeof b);
+}
+
+// 'G' is five bytes, not the nine of 'U'/'D': the reply is C[M*N*4] then
+// 'A'.  Written by hand so the streamed C can be compared with the copy in
+// DDR, which is what the driver's submit consumes and discards.
+static int raw_gemm(int fd, uint8_t prec, uint8_t m, uint8_t n, uint8_t k,
+                    uint8_t *c)
+{
+    uint8_t cmd[5], reply;
+
+    cmd[0] = 'G';
+    cmd[1] = prec;
+    cmd[2] = m;
+    cmd[3] = n;
+    cmd[4] = k;
+
+    if (!raw_write_all(fd, cmd, sizeof cmd))
+        return 0;
+    if (!raw_read_all(fd, c, (size_t)m * n * 4u))
+        return 0;
+    if (!raw_read_all(fd, &reply, 1))
+        return 0;
+    return reply == 'A';
 }
 
 // A complete, legal upload frame, written by hand.  Used to show that the
@@ -638,6 +663,20 @@ static void test_u5(void)
                      grx_npu_download(m.l.n, GRX_GEMM_C_ADDR, got,
                                       (uint32_t)sizeof got), GRX_OK);
         check("U5: C is A x B", memcmp(want, got, sizeof want) == 0);
+
+        // The bytes 'G' streams are the bytes in C's DDR: submit drains
+        // them and never looks, so this is the check that makes the drain
+        // evidence rather than only the trailing 'A'.
+        {
+            uint8_t stream[4 * 4];
+
+            memset(stream, 0, sizeof stream);
+            check("U5: a raw 'G' completes",
+                  raw_gemm(m.l.raw, NPU_PREC_INT8, (uint8_t)gm,
+                           (uint8_t)gn, (uint8_t)gk, stream));
+            check("U5: the streamed C is the C in DDR",
+                  memcmp(stream, got, (size_t)gm * gn * 4u) == 0);
+        }
 
         // The command path completes before it answers, so nothing is left
         // outstanding and a drain is a no-op rather than a CSR poll.
