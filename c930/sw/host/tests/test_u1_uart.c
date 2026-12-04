@@ -251,29 +251,6 @@ static void raw_crc(int fd, uint16_t crc)
     (void)raw_write_all(fd, b, sizeof b);
 }
 
-// 'G' is five bytes, not the nine of 'U'/'D': the reply is C[M*N*4] then
-// 'A'.  Written by hand so the streamed C can be compared with the copy in
-// DDR, which is what the driver's submit consumes and discards.
-static int raw_gemm(int fd, uint8_t prec, uint8_t m, uint8_t n, uint8_t k,
-                    uint8_t *c)
-{
-    uint8_t cmd[5], reply;
-
-    cmd[0] = 'G';
-    cmd[1] = prec;
-    cmd[2] = m;
-    cmd[3] = n;
-    cmd[4] = k;
-
-    if (!raw_write_all(fd, cmd, sizeof cmd))
-        return 0;
-    if (!raw_read_all(fd, c, (size_t)m * n * 4u))
-        return 0;
-    if (!raw_read_all(fd, &reply, 1))
-        return 0;
-    return reply == 'A';
-}
-
 // A complete, legal upload frame, written by hand.  Used to show that the
 // link still reads the next header correctly after a refusal.
 static int raw_upload(int fd, uint32_t addr, const uint8_t *payload,
@@ -664,18 +641,17 @@ static void test_u5(void)
                                       (uint32_t)sizeof got), GRX_OK);
         check("U5: C is A x B", memcmp(want, got, sizeof want) == 0);
 
-        // The bytes 'G' streams are the bytes in C's DDR: submit drains
-        // them and never looks, so this is the check that makes the drain
-        // evidence rather than only the trailing 'A'.
+        // submit drains the C 'G' streams and returns before the caller can
+        // look at it, so the carrier records a CRC-16 of those bytes (no
+        // extra wire traffic) and this compares it with the C in DDR.
         {
-            uint8_t stream[4 * 4];
+            uint32_t len = 0;
+            uint16_t wire = grx_uart_last_c(m.l.t, &len);
 
-            memset(stream, 0, sizeof stream);
-            check("U5: a raw 'G' completes",
-                  raw_gemm(m.l.raw, NPU_PREC_INT8, (uint8_t)gm,
-                           (uint8_t)gn, (uint8_t)gk, stream));
             check("U5: the streamed C is the C in DDR",
-                  memcmp(stream, got, (size_t)gm * gn * 4u) == 0);
+                  len == (uint32_t)sizeof got &&
+                  wire == grx_crc16((const uint8_t *)(const void *)got,
+                                    (uint32_t)sizeof got));
         }
 
         // The command path completes before it answers, so nothing is left

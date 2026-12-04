@@ -102,8 +102,8 @@ pty in a forked child. The driver on the other end is the real
 - **U5** `'D'` of `0x9C00` yields `GRD1`, version 1, protocol 2 and the
   MAX_M/N/K the firmware was built with (no register window on this carrier,
   so no caps, while `submit` runs `'G'` and the round trip returns
-  C = A x B, and a raw `'G'` streams a C that equals the one `download`
-  returns from DDR);
+  C = A x B, and a CRC-16 of the C `submit` drained equals the CRC of the
+  C that `download` returns from DDR);
 - **U6** 16 KB at `0xA000` uploads in 64 chunks and reads back identical at
   both 115200 and 921600, with the simulator confirming it saw exactly 64
   `'U'` and 64 `'D'` commands.
@@ -126,9 +126,15 @@ numbers `prec M N K` and replies `C[M*N*4]` then `'A'`; `'Q'` adds a 16-bit
 (`0x9000`/`0x9400`/`0x9800`) because the command has no way to be told
 others. The firmware writes C into C's DDR and streams it; the carrier
 drains that stream to keep the framing, so the caller reads C with
-`grx_npu_download()`. U5 also sends one raw `'G'` and compares its
-streamed C with what `download` returns, so the sim's stream and its DDR
-agree rather than only the trailing `'A'` being read. It is synchronous: the command returns only after
+`grx_npu_download()`. U5 compares the CRC-16 of the C `submit` drained
+with the CRC-16 of what `download` returns, so the drained bytes are
+checked and not only the trailing `'A'`. The carrier records that CRC in
+its own instance and a diagnostic accessor, `grx_uart_last_c()`, reports
+it: no extra bytes on the wire, and no change to the seam or the
+protocol. A seam hook that returned the CRC would need an out-parameter
+and a way for `submit` to hand it back (an API change), and framing C
+with a tag or reading it back twice would change the firmware or double
+the C traffic. It is synchronous: the command returns only after
 the device completed, so there is no host-side FIFO to guard and nothing
 left for `grx_npu_drain()` to wait for.
 

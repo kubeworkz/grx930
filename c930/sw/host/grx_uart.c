@@ -47,6 +47,10 @@ typedef struct {
     uint32_t baud;
     uint32_t timeout_ms;
     int fd;
+    // What the last 'G' drained, for grx_uart_last_c().
+    uint16_t last_c_crc;
+    uint32_t last_c_len;
+    int last_c_valid;
 } grx_uart;
 
 static speed_t baud_speed(uint32_t baud)
@@ -415,6 +419,7 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
     uint8_t sink[GRX_BULK_CHUNK];
     uint64_t c_bytes = (uint64_t)m * (uint64_t)n * 4u;
     uint64_t done = 0;
+    uint16_t crc = GRX_CRC16_INIT;
     grx_status st;
 
     if (prec > 0xFFu || m > 0xFFu || n > 0xFFu || k > 0xFFu)
@@ -436,20 +441,27 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
     if (c_bytes == 0u) {
         if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
             return st;
-        if (reply == 'A')
-            return GRX_OK;
         if (reply == 'E')
             return command_error(u, deadline);
-        return GRX_E_PROTO;
+        if (reply != 'A')
+            return GRX_E_PROTO;
+
+        u->last_c_crc = GRX_CRC16_INIT;
+        u->last_c_len = 0u;
+        u->last_c_valid = 1;
+        return GRX_OK;
     }
 
     while (done < c_bytes) {
         uint32_t take = (uint32_t)(c_bytes - done);
+        uint32_t i;
 
         if (take > GRX_BULK_CHUNK)
             take = GRX_BULK_CHUNK;
         if ((st = read_exact(u, sink, take, deadline)) != GRX_OK)
             return st;
+        for (i = 0; i < take; i++)
+            crc = grx_crc16_update(crc, sink[i]);
         done += take;
     }
     if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
@@ -458,7 +470,24 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
     // C has already arrived, so this byte cannot begin an error reply.
     if (reply != 'A')
         return GRX_E_PROTO;
+
+    u->last_c_crc = crc;
+    u->last_c_len = (uint32_t)c_bytes;
+    u->last_c_valid = 1;
     return GRX_OK;
+}
+
+uint16_t grx_uart_last_c(grx_transport *t, uint32_t *len)
+{
+    grx_uart *u = (grx_uart *)t;
+
+    if (len)
+        *len = 0;
+    if (!u || !u->last_c_valid)
+        return 0;
+    if (len)
+        *len = u->last_c_len;
+    return u->last_c_crc;
 }
 
 // G4's 'Q': prec M N K_lo K_hi count -> one 'A' when all `count` completed,
