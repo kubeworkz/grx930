@@ -126,10 +126,11 @@ RV64CHIP_DEVICE=/dev/ttyUSB0 \
 
 ### UART Registers
 
-Update the UART register definitions in `main.c` to match your hardware:
+The snippet below is what `main.c` already has for the test chip's UART
+(`0x4000_1000`); update these to match your hardware:
 
 ```c
-#define UART_BASE           0x10000000ULL
+#define UART_BASE           0x40001000ULL
 #define UART_TX_REG         (*(volatile uint32_t*)(UART_BASE + 0x00))
 #define UART_RX_REG         (*(volatile uint32_t*)(UART_BASE + 0x04))
 #define UART_STATUS_REG     (*(volatile uint32_t*)(UART_BASE + 0x08))
