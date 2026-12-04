@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Gridworkz
+# -----------------------------------------------------------------------------
+# Makefile -- route A's host-side driver (c930/sw/host).
+#
+#   make          build libgrx_npu.a and the acceptance tests
+#   make test     run A1 and A3/A4 against sim/npu_dpi_shim.c
+#   make clean
+#
+# The driver is Linux userspace C99.  A1 does not need a board: it runs
+# against the register-accurate shim; the UART carrier is linked but not
+# exercised (U1-U6 need a device or a simulated firmware).
+# -----------------------------------------------------------------------------
+
+CC ?= cc
+AR ?= ar
+
+SIM   := ../../sim
+SW    := ..
+FW    := ../firmware
+BUILD := build
+
+CFLAGS := -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror \
+          -I. -I$(SW) -I$(FW) -I$(SIM)
+
+# The shim is existing code and is not held to this Makefile's Werror.
+SHIM_CFLAGS := -std=c99 -O2 -Wall -Wextra -I$(SIM)
+
+LIB_SRCS := grx_npu.c grx_csr.c grx_dpi.c grx_uart.c
+LIB_OBJS := $(addprefix $(BUILD)/,$(LIB_SRCS:.c=.o))
+LIB      := $(BUILD)/libgrx_npu.a
+SHIM     := $(BUILD)/npu_dpi_shim.o
+TEST_A1  := $(BUILD)/test_a1
+TEST_A3  := $(BUILD)/test_a3_batch
+
+.PHONY: all test clean
+
+all: $(TEST_A1) $(TEST_A3)
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/%.o: %.c | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(SHIM): $(SIM)/npu_dpi_shim.c | $(BUILD)
+	$(CC) $(SHIM_CFLAGS) -c $< -o $@
+
+$(LIB): $(LIB_OBJS)
+	$(AR) rcs $@ $^
+
+$(TEST_A1): tests/test_a1.c $(LIB) $(SHIM)
+	$(CC) $(CFLAGS) tests/test_a1.c $(LIB) $(SHIM) -o $@
+
+$(TEST_A3): tests/test_a3_batch.c $(LIB) $(SHIM)
+	$(CC) $(CFLAGS) tests/test_a3_batch.c $(LIB) $(SHIM) -o $@
+
+test: $(TEST_A1) $(TEST_A3)
+	./$(TEST_A1)
+	./$(TEST_A3)
+
+clean:
+	rm -rf $(BUILD)

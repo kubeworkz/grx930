@@ -33,6 +33,18 @@
 // accurate, but it IS register-model-accurate: STATUS, CYCLE_COUNT,
 // OP_COUNT, and STALL_COUNT update correctly for the configured dims.
 //
+// The command queue is modelled because the rules a driver lives by are
+// queue rules, and because A3/A4 in grx930_route_a_driver_scope.md are
+// checked against this model.  CTRL.START while the engine is busy
+// snapshots the registers into a NPU_CMD_QUEUE_DEPTH-deep FIFO; a START
+// against a FULL FIFO is SILENTLY DROPPED -- no ERROR bit, no slot, and the
+// DONE clear still happens -- which is gap G2 the driver's guard exists for;
+// and after a completion the next queued command dispatches one cycle
+// later, in a bubble where occupancy is non-zero and BUSY is zero.  That
+// bubble is why completion is QUEUE_STAT occupancy == 0 && !BUSY, not DONE
+// then BUSY.  STATUS.DONE is the RTL's latch: set by any completion, cleared
+// only by the next START.
+//
 // STATUS register layout (bitfield, matches RTL):
 //   bit 0 = BUSY   (asserted for a few cycles after CTRL.START, before DONE)
 //   bit 1 = DONE   (set when GEMM completes)
@@ -80,6 +92,11 @@ extern "C" {
 #define NPU_CSR_OP_COUNT  0x4000002cu
 #define NPU_CSR_STALL     0x40000030u
 #define NPU_CSR_DMA_CT    0x40000034u
+#define NPU_CSR_QUEUE_STAT 0x40000038u  // R: [3:0] occupancy, [4] full
+#define NPU_CSR_QUEUE_MAX 0x4000003cu   // R: the FIFO's depth
+
+// The FIFO depth, as CMD_QUEUE_DEPTH in c930_npu_csr.sv.
+#define NPU_CMD_QUEUE_DEPTH 4
 
 // Legacy aliases for code that used the old (wrong) names
 #define NPU_REG_CTRL      NPU_CSR_CTRL
@@ -138,8 +155,8 @@ extern "C" {
 //
 // Drift is device state and survives from one GEMM to the next, as it does in
 // the RTL, until MODEL_RST or npu_dpi_init().  The weight bank is always 0:
-// this model has no command queue, and the RTL's bank only flips when a queued
-// GEMM is prefetched behind the running one.
+// this model queues commands but has no banks to prefetch a queued GEMM into,
+// so PTA_WLOAD_CT is the only programming count it keeps.
 //
 // WHAT THE TILE BUILD STILL IS NOT.  It has no calibration engine (PTA_CAL_*,
 // PTA_GAIN, PTA_OFFS, PTA_TRIM read zero), none of PTA_CTRL's loop-order or

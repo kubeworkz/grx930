@@ -11,6 +11,13 @@
 //   4. All DDR access is bounds-checked; overflow sets STATUS.ERROR
 //   5. Precision modes are respected in the GEMM computation and the cycle
 //      model uses SoC defaults (NUM_ROWS=4, NUM_COLS=4, MAX_N=12)
+//   6. The command queue is modelled as c930_npu_csr.sv's is: CTRL.START
+//      snapshots the registers into a four-deep FIFO, a START against a full
+//      FIFO is silently dropped, and the command behind a completion
+//      dispatches one cycle later -- the bubble where occupancy is not zero
+//      and BUSY is.  Before this the model ignored a START while busy and
+//      read QUEUE_STAT as zero, so the two rules route A's acceptance test
+//      exists for could not be exercised at all.
 //
 // The PTA register block (grxcp's S1).  The RTL's register file has the block
 // in every build, so this model answers on it too -- as the build it is, which
@@ -47,6 +54,25 @@ static int      npu_done_latch; // latched when GEMM completes (matches RTL done
 static int      npu_cycles_left; // countdown for npu_dpi_run()
 static int      npu_busy_cycles; // cycles to hold BUSY before DONE
 static int      npu_error;      // mirrors STATUS bit 2
+
+// ---- The command queue ------------------------------------------------------
+// c930_npu_csr.sv's FIFO, at CMD_QUEUE_DEPTH.  A START while the engine is
+// busy snapshots the registers into it, disposal is by the dispatcher in the
+// run loop, and a START against a full FIFO is dropped without a trace.
+typedef struct {
+    uint32_t m, n, k;
+    uint32_t a_base, b_base, c_base;
+    uint32_t prec;
+} dpi_cmd;
+
+static dpi_cmd q_ring[NPU_CMD_QUEUE_DEPTH];
+static int     q_count;           // 0..CMD_QUEUE_DEPTH
+static int     q_head;            // ring: oldest entry
+static int     q_tail;            // ring: next free
+static dpi_cmd cur;               // the command the engine is running
+static int     dispatch_pending; // completion with a queue behind it
+
+static void q_init(void);
 
 // SoC defaults: 4x4 systolic array
 #define NPU_NUM_ROWS  4
@@ -153,6 +179,7 @@ void npu_dpi_init(void) {
     npu_cycles_left = 0;
     npu_busy_cycles = 0;
     npu_error = 0;
+    q_init();
     pta_en = 0;
     pta_impair = 0;
     pta_bits = 0;
@@ -270,10 +297,12 @@ static int32_t tile_operand(uint32_t base, uint32_t idx, uint32_t prec) {
     return (int8_t)ddr[base + idx];
 }
 
-// The GEMM, on the tile: the registers become a pta_cfg, the operands come out
-// of DDR, and pta_gemm() does the arithmetic.  Returns 0, or -1 if memory ran
-// out or the model declined the shape -- in which case C has not been touched.
-static int gemm_tile(uint32_t m, uint32_t n, uint32_t k, uint32_t prec) {
+// The GEMM, on the tile: the queued command becomes a pta_cfg, the operands
+// come out of DDR, and pta_gemm() does the arithmetic.  Returns 0, or -1 if
+// memory ran out or the model declined the shape -- in which case C has not
+// been touched.
+static int gemm_tile(const dpi_cmd *cmd) {
+    uint32_t m = cmd->m, n = cmd->n, k = cmd->k, prec = cmd->prec;
     pta_cfg  cfg;
     int32_t *A, *B;
     int64_t *C;
@@ -301,17 +330,18 @@ static int gemm_tile(uint32_t m, uint32_t n, uint32_t k, uint32_t prec) {
     C = (int64_t *)malloc((size_t)m * n * sizeof *C);
     if (!A || !B || !C) { free(A); free(B); free(C); return -1; }
 
-    for (uint32_t i = 0; i < m * k; i++) A[i] = tile_operand(CSR_A_BASE, i, prec);
-    for (uint32_t i = 0; i < k * n; i++) B[i] = tile_operand(CSR_B_BASE, i, prec);
+    for (uint32_t i = 0; i < m * k; i++) A[i] = tile_operand(cmd->a_base, i, prec);
+    for (uint32_t i = 0; i < k * n; i++) B[i] = tile_operand(cmd->b_base, i, prec);
 
-    // Bank 0: no command queue here, so nothing ever flips the bank.
+    // Bank 0: this model has no weight banks to flip, so every command
+    // takes the first one.
     sats = pta_gemm(&cfg, &tile_geom, &tile_dev, 0, (int)m, (int)n, (int)k, A, B, C);
     if (sats < 0) { free(A); free(B); free(C); return -1; }
 
     // C is the low 32 bits of each ACC_W-bit sum, which is what the DMA writes.
     for (uint32_t i = 0; i < m * n; i++) {
         uint32_t v = (uint32_t)(uint64_t)C[i];
-        uint32_t c_addr = CSR_C_BASE + i * 4;
+        uint32_t c_addr = cmd->c_base + i * 4;
         ddr[c_addr + 0] = (uint8_t)(v >>  0);
         ddr[c_addr + 1] = (uint8_t)(v >>  8);
         ddr[c_addr + 2] = (uint8_t)(v >> 16);
@@ -323,166 +353,246 @@ static int gemm_tile(uint32_t m, uint32_t n, uint32_t k, uint32_t prec) {
 }
 #endif
 
+// ---- The command queue ------------------------------------------------------
+//
+// Modelled on c930_npu_csr.sv's FIFO, at CMD_QUEUE_DEPTH, because the two
+// rules a driver lives by are queue rules and a batch cannot be checked
+// without them:
+//
+//   * a START while the engine is busy snapshots the dims and bases into
+//     the FIFO and dispatches when the engine frees;
+//   * a START against a FULL FIFO is silently dropped -- the push needs
+//     FIFO space in the same cycle as the one-pulse START, and no bit
+//     records the loss (G2 in grx930_route_a_driver_scope.md).  The DONE
+//     clear still happens, as the RTL's CTRL write does it;
+//   * after a completion the next command dispatches ONE CYCLE LATER, so
+//     there is a bubble with occupancy non-zero and BUSY zero -- the
+//     reason completion is occupancy == 0 && !BUSY, not DONE then BUSY.
+
+static void q_init(void)
+{
+    q_count = 0;
+    q_head = 0;
+    q_tail = 0;
+    dispatch_pending = 0;
+    memset(&cur, 0, sizeof cur);
+}
+
+static void q_push(const dpi_cmd *cmd)
+{
+    q_ring[q_tail] = *cmd;
+    q_tail = (q_tail + 1) % NPU_CMD_QUEUE_DEPTH;
+    q_count++;
+}
+
+static void q_pop(dpi_cmd *cmd)
+{
+    *cmd = q_ring[q_head];
+    q_head = (q_head + 1) % NPU_CMD_QUEUE_DEPTH;
+    q_count--;
+}
+
+// The cycle model for one command, from its own dims: a queued command runs
+// on what was submitted with it, not on whatever the live registers say by
+// the time it dispatches.
+static uint32_t cycles_for(uint32_t m, uint32_t n, uint32_t k, uint32_t prec)
+{
+    int is_fp = (prec == NPU_PREC_FP16 || prec == NPU_PREC_BF16);
+    uint32_t ps_offset = is_fp ? NPU_NUM_ROWS : 0;
+
+    uint32_t nc = (n > NPU_MAX_N) ? NPU_MAX_N : n;
+    uint32_t n_tiles = (nc + NPU_NUM_COLS - 1) / NPU_NUM_COLS;
+    uint32_t m_tiles = (m + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
+    uint32_t k_tiles = (k + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
+
+    return m_tiles * n_tiles * k_tiles *
+           (NPU_NUM_ROWS + ps_offset + NPU_NUM_COLS + 2);
+}
+
+// Hand one command to the engine.  Returns 0 if it started, 1 if there was
+// nothing to run (a zero dimension, which the RTL refuses without an error
+// bit), and -1 if it was refused with STATUS.ERROR.
+static int dpi_dispatch(const dpi_cmd *cmd)
+{
+    uint32_t m = cmd->m, n = cmd->n, k = cmd->k, prec = cmd->prec;
+    uint32_t a_size, b_size, c_size;
+    uint32_t total_cycles;
+
+    if (m == 0u || n == 0u || k == 0u)
+        return 1;
+
+    // The core's refusal (c930_npu_core.sv, pta_bad), which is the same
+    // expression in both builds because the built mask is what differs.
+    if (pta_impair != 0) {
+        int fp = (prec == NPU_PREC_FP16 || prec == NPU_PREC_BF16);
+        uint32_t shift = (pta_bits >> 12) & 0x3Fu;
+
+        if ((pta_impair & ~pta_built()) != 0 || fp || shift > 40) {
+            npu_error = 1;
+            return -1;
+        }
+    }
+
+    if (prec == NPU_PREC_INT4) {
+        a_size = (m * k + 1) / 2;
+        b_size = (k * n + 1) / 2;
+        c_size = m * n * 4;
+    } else if (prec == NPU_PREC_INT8) {
+        a_size = m * k;
+        b_size = k * n;
+        c_size = m * n * 4;
+    } else {
+        // INT16, FP16, BF16: 2 bytes per operand, 4 per result.
+        a_size = m * k * 2;
+        b_size = k * n * 2;
+        c_size = m * n * 4;
+    }
+
+    // Bounds check: A, B, C must fit in 64KB.  Wrap-safe: base < SIZE and
+    // extent <= SIZE - base, so a uint32_t overflow cannot bypass it.
+    if (cmd->a_base >= NPU_DDR_SIZE || a_size > NPU_DDR_SIZE - cmd->a_base ||
+        cmd->b_base >= NPU_DDR_SIZE || b_size > NPU_DDR_SIZE - cmd->b_base ||
+        cmd->c_base >= NPU_DDR_SIZE || c_size > NPU_DDR_SIZE - cmd->c_base) {
+        npu_error = 1;
+        return -1;
+    }
+
+    cur = *cmd;
+
+    // The tile, if this build has one and the GEMM is impaired.  An
+    // unimpaired GEMM on a tile is the exact product -- the RTL's C0 gate is
+    // that swap being bit-identical -- so it takes the loop below, as every
+    // GEMM does on the array.  Before the counters: a GEMM the model
+    // declines has not run and counts nothing.
+    int tile_ran = 0;
+    pta_sat_ct = 0;
+#ifdef NPU_DPI_WITH_PTA
+    if (tile_kind == NPU_DPI_TILE_MODEL && pta_impair != 0) {
+        if (gemm_tile(cmd) != 0) {
+            npu_error = 1;
+            return -1;
+        }
+        tile_ran = 1;
+    }
+#endif
+
+    // One weight programming per (N tile, K tile), as the core counts them
+    // in every build, and on a tile a shot per output row of each.
+    uint32_t nc = (n > NPU_MAX_N) ? NPU_MAX_N : n;
+    uint32_t n_tiles = (nc + NPU_NUM_COLS - 1) / NPU_NUM_COLS;
+    uint32_t k_tiles = (k + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
+
+    pta_wload_ct += n_tiles * k_tiles;
+    if (tile_kind == NPU_DPI_TILE_MODEL)
+        pta_shot_ct += m * n_tiles * k_tiles;
+
+    // Simulate GEMM: compute C = A x B in software
+    for (uint32_t i = 0; !tile_ran && i < m; i++) {
+        for (uint32_t j = 0; j < n; j++) {
+            int32_t sum = 0;
+            for (uint32_t p = 0; p < k; p++) {
+                int32_t a_val, b_val;
+
+                if (prec == NPU_PREC_INT8) {
+                    a_val = (int8_t)ddr[cmd->a_base + i * k + p];
+                    b_val = (int8_t)ddr[cmd->b_base + p * n + j];
+                } else if (prec == NPU_PREC_INT16) {
+                    uint32_t off_a = cmd->a_base + (i * k + p) * 2;
+                    uint32_t off_b = cmd->b_base + (p * n + j) * 2;
+                    a_val = (int16_t)(ddr[off_a] | (ddr[off_a+1] << 8));
+                    b_val = (int16_t)(ddr[off_b] | (ddr[off_b+1] << 8));
+                } else if (prec == NPU_PREC_INT4) {
+                    // INT4: two nibbles per byte
+                    uint32_t byte_a = cmd->a_base + (i * k + p) / 2;
+                    uint32_t byte_b = cmd->b_base + (p * n + j) / 2;
+                    int nib_a = (ddr[byte_a] >> (((i*k+p) & 1) * 4)) & 0xF;
+                    int nib_b = (ddr[byte_b] >> (((p*n+j) & 1) * 4)) & 0xF;
+                    // Sign-extend 4-bit
+                    a_val = (nib_a >= 8) ? nib_a - 16 : nib_a;
+                    b_val = (nib_b >= 8) ? nib_b - 16 : nib_b;
+                } else {
+                    // FP16/BF16: treat as INT8 for now (the shim doesn't
+                    // implement float; accuracy comes from RTL)
+                    a_val = (int8_t)ddr[cmd->a_base + i * k + p];
+                    b_val = (int8_t)ddr[cmd->b_base + p * n + j];
+                }
+                sum += a_val * b_val;
+            }
+            // Write INT32 result to DDR (little-endian)
+            uint32_t c_addr = cmd->c_base + (i * n + j) * 4;
+            ddr[c_addr + 0] = (uint8_t)(sum >>  0);
+            ddr[c_addr + 1] = (uint8_t)(sum >>  8);
+            ddr[c_addr + 2] = (uint8_t)(sum >> 16);
+            ddr[c_addr + 3] = (uint8_t)(sum >> 24);
+        }
+    }
+
+    total_cycles = cycles_for(m, n, k, prec);
+
+    // Set up timing model
+    npu_cycles_left = (int)total_cycles;
+    npu_busy_cycles = 2;  // BUSY asserted for 2 cycles (pipeline fill)
+    npu_busy = 1;
+    npu_error = 0;
+
+    // Clear counters
+    CSR_CYCLE_LO = 0;
+    CSR_OP_COUNT = 0;
+    CSR_STALL_CT = 0;
+    CSR_DMA_CT   = 0;
+
+    return 0;
+}
+
+// A CTRL write with START=1.  DONE and ERROR clear first, whatever happens
+// next -- a dropped START clears DONE too, as the RTL's CTRL write does.
+static void ctrl_start(void)
+{
+    dpi_cmd cmd;
+
+    npu_done_latch = 0;
+    npu_error = 0;
+
+    cmd.m      = CSR_DIM_M;
+    cmd.n      = CSR_DIM_N;
+    cmd.k      = CSR_DIM_K;
+    cmd.a_base = CSR_A_BASE;
+    cmd.b_base = CSR_B_BASE;
+    cmd.c_base = CSR_C_BASE;
+    cmd.prec   = CSR_PREC;
+
+    if (!npu_busy && q_count == 0) {
+        // D_IDLE with an empty FIFO: dispatch from the live CSRs, no push.
+        (void)dpi_dispatch(&cmd);
+        return;
+    }
+
+    if (!npu_busy) {
+        // The dispatch bubble: the engine is idle with commands queued.
+        // The arriving START is queued and the head dispatches next cycle.
+        if (q_count < NPU_CMD_QUEUE_DEPTH)
+            q_push(&cmd);
+        dispatch_pending = 1;
+        return;
+    }
+
+    if (q_count < NPU_CMD_QUEUE_DEPTH) {
+        q_push(&cmd);
+        return;
+    }
+
+    // FULL.  Silently dropped: no slot, no ERROR bit, and DONE was already
+    // cleared above.  Nothing downstream can tell this START happened.
+}
+
 // ---- CSR access ----
 void npu_dpi_csr_write(uint32_t addr, uint32_t data) {
     if (pta_csr_write(addr, data)) return;
     int idx = (addr - 0x40000000u) >> 2;
-    if (idx < 0 || idx > 13) return;
+    if (idx < 0 || idx > 13) return;   // QUEUE_STAT/QUEUE_MAX are read-only
 
-    // START bit (CTRL register, bit 0) triggers the NPU
-    if (idx == 0 && (data & 1)) {
-        // Clear DONE and ERROR on START (matches RTL behavior)
-        npu_done_latch = 0;
-        npu_error = 0;
-
-        if (!npu_busy) {
-            uint32_t m = CSR_DIM_M;
-            uint32_t n = CSR_DIM_N;
-            uint32_t k = CSR_DIM_K;
-            uint32_t prec = CSR_PREC;
-
-            if (m == 0 || n == 0 || k == 0) return;
-
-            // The core's refusal (c930_npu_core.sv, pta_bad), which is the
-            // same expression in both builds because the built mask is what
-            // differs.  With no tile the mask is empty, so any impairment is
-            // refused: this model could only return the exact product, and
-            // doing that with PTA_IMPAIR set would hand back exact results
-            // under an analog label.  With the tile it refuses what the tile
-            // cannot model -- a bit it does not implement, a float precision,
-            // or an ADC shift past 40.
-            if (pta_impair != 0) {
-                int fp = (prec == NPU_PREC_FP16 || prec == NPU_PREC_BF16);
-                uint32_t shift = (pta_bits >> 12) & 0x3Fu;
-                if ((pta_impair & ~pta_built()) != 0 || fp || shift > 40) {
-                    npu_error = 1;
-                    return;
-                }
-            }
-
-            // Bounds check: A, B, C must fit in 64KB.
-            // Use wrap-safe arithmetic: check base < SIZE and extent <= SIZE - base
-            // to prevent uint32_t overflow from bypassing the check.
-            uint32_t a_size, b_size, c_size;
-
-            if (prec == NPU_PREC_INT4) {
-                a_size = (m * k + 1) / 2;
-                b_size = (k * n + 1) / 2;
-                c_size = m * n * 4;
-            } else if (prec == NPU_PREC_INT8) {
-                a_size = m * k;
-                b_size = k * n;
-                c_size = m * n * 4;
-            } else if (prec == NPU_PREC_INT16) {
-                a_size = m * k * 2;
-                b_size = k * n * 2;
-                c_size = m * n * 4;
-            } else {
-                // FP16, BF16: 2 bytes per element
-                a_size = m * k * 2;
-                b_size = k * n * 2;
-                c_size = m * n * 4;
-            }
-
-            // Wrap-safe: base + size <= NPU_DDR_SIZE iff base < NPU_DDR_SIZE && size <= NPU_DDR_SIZE - base
-            if (CSR_A_BASE >= NPU_DDR_SIZE || a_size > NPU_DDR_SIZE - CSR_A_BASE ||
-                CSR_B_BASE >= NPU_DDR_SIZE || b_size > NPU_DDR_SIZE - CSR_B_BASE ||
-                CSR_C_BASE >= NPU_DDR_SIZE || c_size > NPU_DDR_SIZE - CSR_C_BASE) {
-                npu_error = 1;
-                return;
-            }
-
-            // Compute cycle count using SoC-default array geometry
-            // FP16/BF16: 2-cycle PE latency; INT: 1-cycle PE latency
-            int is_fp = (prec == NPU_PREC_FP16 || prec == NPU_PREC_BF16);
-            uint32_t ps_offset = is_fp ? NPU_NUM_ROWS : 0;
-
-            // N-tiling: process NUM_COLS columns per pass
-            uint32_t nc = (n > NPU_MAX_N) ? NPU_MAX_N : n;
-            uint32_t n_tiles = (nc + NPU_NUM_COLS - 1) / NPU_NUM_COLS;
-            uint32_t m_tiles = (m + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
-            uint32_t k_tiles = (k + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
-
-            uint32_t cycles_per_tile = NPU_NUM_ROWS + ps_offset + NPU_NUM_COLS + 2;
-            uint32_t total_cycles = m_tiles * n_tiles * k_tiles * cycles_per_tile;
-
-            // The tile, if this build has one and the GEMM is impaired.  An
-            // unimpaired GEMM on a tile is the exact product -- the RTL's C0
-            // gate is that swap being bit-identical -- so it takes the loop
-            // below, as every GEMM does on the array.  Before the counters:
-            // a GEMM the model declines has not run and counts nothing.
-            int tile_ran = 0;
-            pta_sat_ct = 0;
-#ifdef NPU_DPI_WITH_PTA
-            if (tile_kind == NPU_DPI_TILE_MODEL && pta_impair != 0) {
-                if (gemm_tile(m, n, k, prec) != 0) {
-                    npu_error = 1;
-                    return;
-                }
-                tile_ran = 1;
-            }
-#endif
-
-            // One weight programming per (N tile, K tile), as the core counts
-            // them in every build, and on a tile a shot per output row of each.
-            pta_wload_ct += n_tiles * k_tiles;
-            if (tile_kind == NPU_DPI_TILE_MODEL)
-                pta_shot_ct += m * n_tiles * k_tiles;
-
-            // Simulate GEMM: compute C = A x B in software
-            for (uint32_t i = 0; !tile_ran && i < m; i++) {
-                for (uint32_t j = 0; j < n; j++) {
-                    int32_t sum = 0;
-                    for (uint32_t p = 0; p < k; p++) {
-                        int32_t a_val, b_val;
-
-                        if (prec == NPU_PREC_INT8) {
-                            a_val = (int8_t)ddr[CSR_A_BASE + i * k + p];
-                            b_val = (int8_t)ddr[CSR_B_BASE + p * n + j];
-                        } else if (prec == NPU_PREC_INT16) {
-                            uint32_t off_a = CSR_A_BASE + (i * k + p) * 2;
-                            uint32_t off_b = CSR_B_BASE + (p * n + j) * 2;
-                            a_val = (int16_t)(ddr[off_a] | (ddr[off_a+1] << 8));
-                            b_val = (int16_t)(ddr[off_b] | (ddr[off_b+1] << 8));
-                        } else if (prec == NPU_PREC_INT4) {
-                            // INT4: two nibbles per byte
-                            uint32_t byte_a = CSR_A_BASE + (i * k + p) / 2;
-                            uint32_t byte_b = CSR_B_BASE + (p * n + j) / 2;
-                            int nib_a = (ddr[byte_a] >> (((i*k+p) & 1) * 4)) & 0xF;
-                            int nib_b = (ddr[byte_b] >> (((p*n+j) & 1) * 4)) & 0xF;
-                            // Sign-extend 4-bit
-                            a_val = (nib_a >= 8) ? nib_a - 16 : nib_a;
-                            b_val = (nib_b >= 8) ? nib_b - 16 : nib_b;
-                        } else {
-                            // FP16/BF16: treat as INT8 for now (the shim
-                            // doesn't implement float; accuracy comes from RTL)
-                            a_val = (int8_t)ddr[CSR_A_BASE + i * k + p];
-                            b_val = (int8_t)ddr[CSR_B_BASE + p * n + j];
-                        }
-                        sum += a_val * b_val;
-                    }
-                    // Write INT32 result to DDR (little-endian)
-                    uint32_t c_addr = CSR_C_BASE + (i * n + j) * 4;
-                    ddr[c_addr + 0] = (uint8_t)(sum >>  0);
-                    ddr[c_addr + 1] = (uint8_t)(sum >>  8);
-                    ddr[c_addr + 2] = (uint8_t)(sum >> 16);
-                    ddr[c_addr + 3] = (uint8_t)(sum >> 24);
-                }
-            }
-
-            // Set up timing model
-            npu_cycles_left = (int)total_cycles;
-            npu_busy_cycles = 2;  // BUSY asserted for 2 cycles (pipeline fill)
-            npu_busy = 1;
-            npu_error = 0;
-
-            // Clear counters
-            CSR_CYCLE_LO = 0;
-            CSR_OP_COUNT = 0;
-            CSR_STALL_CT = 0;
-            CSR_DMA_CT   = 0;
-        }
-    }
+    if (idx == 0 && (data & 1))
+        ctrl_start();
 
     csr[idx] = data;
 }
@@ -491,10 +601,17 @@ uint32_t npu_dpi_csr_read(uint32_t addr) {
     uint32_t pta;
     if (pta_csr_read(addr, &pta)) return pta;
     int idx = (addr - 0x40000000u) >> 2;
-    if (idx < 0 || idx > 13) return 0;
+    if (idx < 0 || idx > 15) return 0;
 
     // STATUS register is built dynamically
     if (idx == 1) return build_status();
+
+    // The FIFO as the RTL packs it: [3:0] occupancy, [4] full.
+    if (idx == 14)
+        return (uint32_t)q_count |
+               (q_count == NPU_CMD_QUEUE_DEPTH ? 0x10u : 0u);
+    if (idx == 15)
+        return (uint32_t)NPU_CMD_QUEUE_DEPTH;
 
     return csr[idx];
 }
@@ -532,29 +649,47 @@ int npu_dpi_mem_read(uint32_t addr) {
 
 // ---- Cycle advancement ----
 void npu_dpi_run(int n_cycles) {
-    if (!npu_busy) return;
-
     for (int c = 0; c < n_cycles; c++) {
+        // Idle with nothing queued: no core cycle to count, as the RTL's
+        // free-running counter stops in S_IDLE.
+        if (!npu_busy && !dispatch_pending)
+            return;
+
         CSR_CYCLE_LO++;
         CSR_DMA_CT++;
 
-        if (npu_busy_cycles > 0) {
-            // Still in pipeline-fill phase: BUSY remains high
-            npu_busy_cycles--;
-        } else {
-            npu_cycles_left--;
-            if (npu_cycles_left <= 0) {
-                // GEMM complete: latch DONE (matches RTL done_latch behavior)
-                npu_busy = 0;
-                npu_done_latch = 1;
+        if (npu_busy) {
+            if (npu_busy_cycles > 0) {
+                // Still in pipeline-fill phase: BUSY remains high
+                npu_busy_cycles--;
+            } else {
+                npu_cycles_left--;
+                if (npu_cycles_left <= 0) {
+                    // GEMM complete: latch DONE (matches RTL done_latch)
+                    npu_busy = 0;
+                    npu_done_latch = 1;
 
-                // Update OP_COUNT: M * N * K * 2 (MAC per element)
-                CSR_OP_COUNT = CSR_DIM_M * CSR_DIM_N * CSR_DIM_K * 2;
+                    // Update OP_COUNT from the command that ran
+                    CSR_OP_COUNT = cur.m * cur.n * cur.k * 2;
 
-                // STALL_COUNT = 0 (no stalls in this model)
-                CSR_STALL_CT = 0;
+                    // STALL_COUNT = 0 (no stalls in this model)
+                    CSR_STALL_CT = 0;
 
-                break;
+                    // The next queued command dispatches in the following
+                    // cycle, leaving the bubble the predicate exists for.
+                    if (q_count > 0)
+                        dispatch_pending = 1;
+                }
+            }
+        } else if (dispatch_pending) {
+            dispatch_pending = 0;
+            if (q_count > 0) {
+                dpi_cmd cmd;
+                q_pop(&cmd);
+                // A command the model refuses leaves the engine idle; the
+                // one behind it still gets its turn, as D_IDLE's drain does.
+                if (dpi_dispatch(&cmd) != 0 && q_count > 0)
+                    dispatch_pending = 1;
             }
         }
     }
@@ -563,16 +698,7 @@ void npu_dpi_run(int n_cycles) {
 int npu_dpi_expected_cycles(void) {
     uint32_t m = CSR_DIM_M, n = CSR_DIM_N, k = CSR_DIM_K, prec = CSR_PREC;
     if (m == 0 || n == 0 || k == 0) return 0;
-
-    int is_fp = (prec == NPU_PREC_FP16 || prec == NPU_PREC_BF16);
-    uint32_t ps_offset = is_fp ? NPU_NUM_ROWS : 0;
-
-    uint32_t nc = (n > NPU_MAX_N) ? NPU_MAX_N : n;
-    uint32_t n_tiles = (nc + NPU_NUM_COLS - 1) / NPU_NUM_COLS;
-    uint32_t m_tiles = (m + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
-    uint32_t k_tiles = (k + NPU_NUM_ROWS - 1) / NPU_NUM_ROWS;
-
-    return (int)(m_tiles * n_tiles * k_tiles * (NPU_NUM_ROWS + ps_offset + NPU_NUM_COLS + 2));
+    return (int)cycles_for(m, n, k, prec);
 }
 
 // ---- High-level GEMM in one call ----
