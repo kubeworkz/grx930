@@ -139,7 +139,10 @@ and a way for `submit` to hand it back (an API change), and framing C
 with a tag or reading it back twice would change the firmware or double
 the C traffic. It is synchronous: the command returns only after
 the device completed, so there is no host-side FIFO to guard and nothing
-left for `grx_npu_drain()` to wait for.
+left for `grx_npu_drain()` to wait for. A drain here is `GRX_OK` at once --
+a zero budget included, because nothing is outstanding -- not
+`GRX_E_UNSUPPORTED`, which would report an error for a wait already
+satisfied and make every caller special-case the carrier.
 
 The firmware's refusal is the text `"ERR_DIM"` + `'E'`, which a host with
 M*N > 0 cannot tell from C. With M*N == 0 the refusal is unambiguous,

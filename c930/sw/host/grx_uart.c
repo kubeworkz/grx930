@@ -510,7 +510,13 @@ uint16_t grx_uart_last_c(grx_transport *t, uint32_t *len)
 }
 
 // Nothing is outstanding once 'G' has answered, so a drain is satisfied the
-// moment it is asked and there is no timeout to honour.
+// moment it is asked and there is no timeout to honour -- a zero budget is
+// GRX_OK for the same reason, not a timeout.
+//
+// This is not GRX_E_UNSUPPORTED: that would report an error for a wait that
+// is already satisfied, and it would make every caller special-case this
+// carrier after a GEMM that did complete.  What is unsupported here is the
+// register window, not completion.
 static grx_status uart_drain(grx_transport *t, uint32_t timeout_ms)
 {
     (void)t;

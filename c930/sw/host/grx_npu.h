@@ -202,6 +202,12 @@ grx_status grx_npu_submit(grx_npu *n, const grx_npu_gemm *g);
 // Wait for a BATCH: occupancy == 0 && !BUSY.  Returns GRX_E_DEVICE when
 // the device latched ERROR with an empty queue and an idle engine, and
 // GRX_E_TIMEOUT after `timeout_ms`.
+//
+// A command carrier has its own completion: 'G' returns only after the
+// device completed, so nothing is ever outstanding there, a drain returns
+// GRX_OK at once with `timeout_ms` unused, and a zero budget is GRX_OK too
+// -- unlike a register-window carrier, where a zero budget on a running
+// batch is GRX_E_TIMEOUT (A3).
 grx_status grx_npu_drain(grx_npu *n, uint32_t timeout_ms);
 
 // Bulk DDR, split into GRX_BULK_CHUNK chunks and window-checked first.

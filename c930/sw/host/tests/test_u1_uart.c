@@ -677,9 +677,13 @@ static void test_u5(void)
         }
 
         // The command path completes before it answers, so nothing is left
-        // outstanding and a drain is a no-op rather than a CSR poll.
+        // outstanding and a drain is a no-op rather than a CSR poll.  A zero
+        // budget is OK for the same reason -- A3 is where a zero budget on a
+        // running batch is a timeout, and this must not be that.
         check_status("U5: a drain after the command is a no-op",
                      grx_npu_drain(m.l.n, 1000u), GRX_OK);
+        check_status("U5: and with no budget, because nothing is outstanding",
+                     grx_npu_drain(m.l.n, 0u), GRX_OK);
     }
 
     model_stop(&m, NULL);
