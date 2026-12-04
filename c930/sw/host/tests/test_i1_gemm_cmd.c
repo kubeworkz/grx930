@@ -6,6 +6,8 @@
 //   I2  one completion  one 'G' via submit; seq +1, DONE not ERROR, counters
 //                       non-zero, and C is A x B
 //   I3  batch           a raw 'Q' count=8; seq +8, QUEUE_STAT == 0, C is A x B
+//                       (each GEMM writes over the last), and a refused 'Q'
+//                       with M=9 leaves seq, QUEUE_STAT and C as they were
 //   I4  refusal         a 'G' with M=0; seq unchanged, ERROR set, next 'G'
 //                       completes
 //
@@ -295,7 +297,46 @@ int main(void)
     memset(got, 0, sizeof got);
     check_status("I3: C reads back from the F0 buffer",
                  grx_npu_download(m.n, F0_C_ADDR, got, sizeof got), GRX_OK);
-    check("I3: C is A x B", memcmp(want, got, sizeof want) == 0);
+    // Each queued GEMM writes its own C (c930_npu_core.sv S_WRITE:
+    // C[m][nt] <- acc[]), so count=8 identical GEMMs leave A x B, not
+    // 8 * (A x B).  The core accumulates only inside one GEMM, across K
+    // tiles (S_ACCLD), and the CSR set has no accumulate bit.
+    check("I3: C is A x B, each GEMM writing over the last",
+          memcmp(want, got, sizeof want) == 0);
+
+    // ---- A refused 'Q' must not touch the batch's C ------------------------
+
+    seq0 = page[GRX_COMP_W_SEQ];
+
+    {
+        uint8_t cmd[7], reply;
+
+        cmd[0] = 'Q';
+        cmd[1] = (uint8_t)NPU_PREC_INT8;
+        cmd[2] = 9u;    // M beyond GEMM_MAX_M
+        cmd[3] = 2u;
+        cmd[4] = 3u;
+        cmd[5] = 0u;    // K_hi
+        cmd[6] = 1u;    // count
+
+        check("I3: a 'Q' beyond the limit is refused with a bare 'E'",
+              raw_write(m.raw, cmd, sizeof cmd) &&
+              raw_read(m.raw, &reply, 1) && reply == 'E');
+    }
+
+    check("I3: the page reads after the refusal", page_read(m.n, page));
+    check("I3: seq is unchanged by the refusal",
+          page[GRX_COMP_W_SEQ] == seq0);
+    check("I3: QUEUE_STAT stays zero after the refusal",
+          page[GRX_COMP_W_QUEUE] == 0u);
+    check("I3: STATUS.ERROR is set by the refusal",
+          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
+
+    memset(got, 0, sizeof got);
+    check_status("I3: C still reads from the F0 buffer after the refusal",
+                 grx_npu_download(m.n, F0_C_ADDR, got, sizeof got), GRX_OK);
+    check("I3: the refusal left C untouched",
+          memcmp(want, got, sizeof want) == 0);
 
     // ---- I4: a refused start is not a completion --------------------------
 
