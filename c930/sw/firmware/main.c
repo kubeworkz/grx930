@@ -77,20 +77,20 @@ extern void elf64_print_info(const void *elf_data, size_t elf_size);
 #define UART_RX_REG         (*(volatile uint32_t*)(UART_BASE + 0x04))
 #define UART_STATUS_REG     (*(volatile uint32_t*)(UART_BASE + 0x08))
 
-#define UART_TX_READY       (1 << 0)
-#define UART_RX_VALID       (1 << 1)
+#define UART_TX_FULL        (1 << 0)  // TX FIFO full (STATUS bit 0)
+#define UART_RX_EMPTY       (1 << 1)  // RX FIFO empty (STATUS bit 1)
 
 void uart_init(void) {
     // TODO: Configure baud rate, parity, etc.
 }
 
 uint8_t uart_read(void) {
-    while (!(UART_STATUS_REG & UART_RX_VALID));
+    while (UART_STATUS_REG & UART_RX_EMPTY);
     return (uint8_t)(UART_RX_REG & 0xFF);
 }
 
 void uart_write(uint8_t c) {
-    while (!(UART_STATUS_REG & UART_TX_READY));
+    while (UART_STATUS_REG & UART_TX_FULL);
     UART_TX_REG = c;
 }
 
