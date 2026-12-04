@@ -299,8 +299,9 @@ int main(void)
                  grx_npu_download(m.n, F0_C_ADDR, got, sizeof got), GRX_OK);
     // Each queued GEMM writes its own C (c930_npu_core.sv S_WRITE:
     // C[m][nt] <- acc[]), so count=8 identical GEMMs leave A x B, not
-    // 8 * (A x B).  The core accumulates only inside one GEMM, across K
-    // tiles (S_ACCLD), and the CSR set has no accumulate bit.
+    // 8 * (A x B).  A start zeroes kt_reg and acc[] (S_IDLE), and S_WLOAD
+    // zeroes acc[] again at kt_reg == 0, so no command restores C and the
+    // core accumulates only inside one GEMM, across K tiles (S_ACCLD).
     check("I3: C is A x B, each GEMM writing over the last",
           memcmp(want, got, sizeof want) == 0);
 
