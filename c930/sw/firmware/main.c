@@ -48,7 +48,12 @@ extern void elf64_print_info(const void *elf_data, size_t elf_size);
 // Hardware Register Map (must match VX_types.vh)
 // ============================================================================
 
-// Command Processor (CP) registers
+// The CP and DRAM addresses below are the template's, not the test chip's.
+// The chip has a 2 KB SRAM at 0x0, a 1 KB boot ROM at 0x0001_0000 (its
+// reset PC) and a UART at 0x4000_1000; it decodes no CP registers and has
+// no DRAM. `VX_types.vh` is Vortex's file, not one in this tree.
+
+// Command Processor (CP) registers -- the template's
 #define CP_REG_START        0x4000  // Start pulse
 #define CP_REG_MPM_CLASS    0x4004  // Profiling class
 #define CP_REG_PMU_CMD      0x4008  // PMU command
@@ -56,7 +61,8 @@ extern void elf64_print_info(const void *elf_data, size_t elf_size);
 #define CP_REG_DCR_BASE     0x4100  // DCR write base
 #define CP_REG_CSR_BASE     0x4200  // CSR read base
 
-// Memory map
+// Memory map -- the template's. This file alone uses 0xF0000000 as the MMIO
+// base; the rest of the tree (crossbar, D-cache, sw tests) uses 0x4000_0000.
 #define DRAM_BASE           0x80000000ULL
 #define DRAM_SIZE           0x10000000ULL  // 256 MB
 #define MMIO_BASE           0xF0000000ULL
