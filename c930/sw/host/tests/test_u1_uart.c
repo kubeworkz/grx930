@@ -622,6 +622,16 @@ static void test_u5(void)
         check_status("U5: B is preloaded",
                      grx_npu_upload(m.l.n, GRX_GEMM_B_ADDR, b, sizeof b), GRX_OK);
 
+        // The drained-C CRC is a diagnostic: off by default, so a normal
+        // submit pays no per-byte CRC, and turned on only for this check.
+        {
+            uint32_t len = 0;
+
+            check("U5: the drained-C CRC is off by default",
+                  grx_uart_last_c(m.l.t, &len) == 0 && len == 0u);
+            grx_uart_trace_c(m.l.t, 1);
+        }
+
         check_status("U5: submit runs 'G' and completes",
                      grx_npu_submit(m.l.n, &g), GRX_OK);
 
@@ -652,6 +662,18 @@ static void test_u5(void)
                   len == (uint32_t)sizeof got &&
                   wire == grx_crc16((const uint8_t *)(const void *)got,
                                     (uint32_t)sizeof got));
+        }
+
+        // With tracing off again, the same command records nothing: the
+        // per-byte CRC is paid only when a check asks for it.
+        grx_uart_trace_c(m.l.t, 0);
+        check_status("U5: a submit with tracing off still completes",
+                     grx_npu_submit(m.l.n, &g), GRX_OK);
+        {
+            uint32_t len = 99u;
+
+            check("U5: and records no drained-C CRC",
+                  grx_uart_last_c(m.l.t, &len) == 0 && len == 0u);
         }
 
         // The command path completes before it answers, so nothing is left

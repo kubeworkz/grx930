@@ -40,11 +40,16 @@ void grx_uart_destroy(grx_transport *t);
 // payload, so the link must be reset rather than retried in place.
 void grx_uart_set_timeout(grx_transport *t, uint32_t timeout_ms);
 
-// Diagnostic: CRC-16/CCITT-FALSE (sw/firmware/grx_bulk.h) of the C bytes
-// the last 'G' on this carrier drained, and how many.  The bytes carry no
-// extra wire traffic, so a test can compare what 'G' streamed with what 'D'
-// returns from C's DDR without a second read.  *len is 0, and the return 0,
-// if no 'G' has completed on this carrier.
+// Diagnostic tracing, off by default: a normal submit does not pay a
+// per-byte CRC for a check nothing reads.  On, each 'G' folds the C it
+// drains into a CRC-16/CCITT-FALSE (sw/firmware/grx_bulk.h) in this
+// carrier's own instance; the bytes are already in hand, so no extra wire
+// traffic is involved.
+void grx_uart_trace_c(grx_transport *t, int on);
+
+// That CRC and its length, so a test can compare what 'G' streamed with
+// what 'D' returns from C's DDR without a second read.  *len is 0, and the
+// return 0, when tracing is off or no traced 'G' has completed.
 uint16_t grx_uart_last_c(grx_transport *t, uint32_t *len);
 
 #ifdef __cplusplus

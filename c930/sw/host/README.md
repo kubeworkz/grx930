@@ -129,9 +129,10 @@ drains that stream to keep the framing, so the caller reads C with
 `grx_npu_download()`. U5 compares the CRC-16 of the C `submit` drained
 with the CRC-16 of what `download` returns, so the drained bytes are
 checked and not only the trailing `'A'`. The carrier records that CRC in
-its own instance and a diagnostic accessor, `grx_uart_last_c()`, reports
-it: no extra bytes on the wire, and no change to the seam or the
-protocol. A seam hook that returned the CRC would need an out-parameter
+its own instance, only when tracing is on, and a diagnostic accessor,
+`grx_uart_last_c()`, reports it: a normal submit pays no per-byte CRC,
+nothing extra goes on the wire, and the seam and protocol are unchanged.
+U5 checks that it is off before turning it on with `grx_uart_trace_c()`. A seam hook that returned the CRC would need an out-parameter
 and a way for `submit` to hand it back (an API change), and framing C
 with a tag or reading it back twice would change the firmware or double
 the C traffic. It is synchronous: the command returns only after

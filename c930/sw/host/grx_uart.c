@@ -47,10 +47,11 @@ typedef struct {
     uint32_t baud;
     uint32_t timeout_ms;
     int fd;
-    // What the last 'G' drained, for grx_uart_last_c().
+    // What the last traced 'G' drained, for grx_uart_last_c().
+    int      trace_c;
     uint16_t last_c_crc;
     uint32_t last_c_len;
-    int last_c_valid;
+    int      last_c_valid;
 } grx_uart;
 
 static speed_t baud_speed(uint32_t baud)
@@ -425,6 +426,8 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
     if (prec > 0xFFu || m > 0xFFu || n > 0xFFu || k > 0xFFu)
         return GRX_E_ARG;
 
+    u->last_c_valid = 0;
+
     cmd[0] = 'G';
     cmd[1] = (uint8_t)prec;
     cmd[2] = (uint8_t)m;
@@ -446,9 +449,11 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
         if (reply != 'A')
             return GRX_E_PROTO;
 
-        u->last_c_crc = GRX_CRC16_INIT;
-        u->last_c_len = 0u;
-        u->last_c_valid = 1;
+        if (u->trace_c) {
+            u->last_c_crc = GRX_CRC16_INIT;
+            u->last_c_len = 0u;
+            u->last_c_valid = 1;
+        }
         return GRX_OK;
     }
 
@@ -460,8 +465,9 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
             take = GRX_BULK_CHUNK;
         if ((st = read_exact(u, sink, take, deadline)) != GRX_OK)
             return st;
-        for (i = 0; i < take; i++)
-            crc = grx_crc16_update(crc, sink[i]);
+        if (u->trace_c)
+            for (i = 0; i < take; i++)
+                crc = grx_crc16_update(crc, sink[i]);
         done += take;
     }
     if ((st = read_exact(u, &reply, 1, deadline)) != GRX_OK)
@@ -471,10 +477,23 @@ static grx_status uart_gemm(grx_transport *t, uint32_t prec, uint32_t m,
     if (reply != 'A')
         return GRX_E_PROTO;
 
-    u->last_c_crc = crc;
-    u->last_c_len = (uint32_t)c_bytes;
-    u->last_c_valid = 1;
+    if (u->trace_c) {
+        u->last_c_crc = crc;
+        u->last_c_len = (uint32_t)c_bytes;
+        u->last_c_valid = 1;
+    }
     return GRX_OK;
+}
+
+void grx_uart_trace_c(grx_transport *t, int on)
+{
+    grx_uart *u = (grx_uart *)t;
+
+    if (!u)
+        return;
+    u->trace_c = on ? 1 : 0;
+    if (!u->trace_c)
+        u->last_c_valid = 0;
 }
 
 uint16_t grx_uart_last_c(grx_transport *t, uint32_t *len)
