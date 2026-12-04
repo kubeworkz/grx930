@@ -332,9 +332,12 @@ bench's `ACT_P` to 7 against the RTL's 8 fails all fourteen cases, where the old
 form could not distinguish a latency error from the alignment on five of them.
 So the gate is stricter than it was, not looser.
 
-**Area — measured.** A-synth, C4(b), 2026-09-24: `c930_npu_act` alone, out of
-context on `xc7a200tfbg484-1` through synthesis, placement and routing with a
-10 ns clock (`make -f` nothing; `bash synth_xilinx/run_ooc_c4b.sh act`).
+**Area — measured.** A-synth, C4(b), 2026-12-04: `c930_npu_act` alone, out of
+context on the `xc7a200t-1` die (board part `xc7a200tsbg484-1`) through
+synthesis, placement and routing with a 10 ns clock (`bash
+synth_xilinx/run_ooc_c4b.sh act`). The 2026-09-24 run on `xc7a200tfbg484-1`
+reported the same figures, which is what an out-of-context build with no pins
+should do.
 
 | | estimated above | measured |
 |---|---|---|
@@ -402,10 +405,11 @@ the same trick may apply first, since `XSHIFT` is configuration and the `sat24`
 bounds are constants.
 
 **There is a floor to chasing this.** The digital NPU with its systolic array
-routes at 58.0 MHz, limited by the FP16 accumulator chain between PEs, and a SoC
-runs no faster than its slowest block. S_ACT at 55.5 MHz is still the binding
-constraint, but only by 2.5 MHz — past that, work on this stage buys nothing
-until the array's own path is addressed.
+routes at 40.0 MHz, now limited by the CSR→DMA coupling rather than the FP16
+accumulator chain between PEs, and a SoC runs no faster than its slowest block.
+S_ACT at 55.5 MHz has stopped being the binding constraint: the array build is
+now slower, so work on this stage buys nothing until the CSR→DMA path is
+addressed.
 
 A cut goes into `ACT_P` and, where they apply, `PTA_TS` and §2.1's model, never
 around them (program plan §5). `ACT_P` is updated in `c930_npu_core.sv` and in

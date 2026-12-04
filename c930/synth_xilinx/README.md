@@ -2,12 +2,14 @@
 
 This directory contains the Vivado project flow for synthesizing the C930 SoC.
 
-> **Target, as of C4(b) 2026-09-24: Arty A7-200T (`xc7a200tfbg484-1`).**
-> `create_and_synth.sh` has targeted the -200T for some time; the measured
-> results further down are from the earlier -100T
-> (`XC7A100TCSG324-1`) run and say so. The -35T (20.8K LUTs) was too small for
-> the full NPU+DMA+64-bit-AXI design (~32K LUTs); the -100T (63.4K LUTs) fitted
-> at 52%.
+> **Target, as of the 2026-12-03 rebuild: Nexys Video (`xc7a200tsbg484-1`).**
+> `create_project.tcl` builds the board's own part, **`XC7A200T-1SBG484C`**
+> (`xc7a200tsbg484-1` in Vivado's naming, device `7a200t-sbg484`), and adds
+> `xc7a200t_nexys_video.xdc`. The 2026-12-03 run below synthesised and routed
+> that part with that pin file; the measured results under it are from the
+> earlier -100T (`XC7A100TCSG324-1`) Arty run and say so. The -35T (20.8K LUTs)
+> was too small for the full NPU+DMA+64-bit-AXI design (~32K LUTs); the -100T
+> (63.4K LUTs) fitted at 52%, and the -200T fits at 89% LUTs / 98% slices.
 >
 > **Vivado only licences here against MAC `00:15:5d:c5:ac:f9`,** which the
 > Hyper-V vSwitch blackholes, so WSL has no network while it runs — including
@@ -41,7 +43,47 @@ The **636 CARRY4** slices mean all 64-bit adders/subtractors use dedicated carry
 hardware instead of routing through general interconnect -- this is the key to
 higher Fmax.
 
-## Measured results (Vivado 2026.1 P&R, XC7A100TCSG324-1)
+## Measured results (Vivado 2026.1 P&R, xc7a200tsbg484-1, run of 2026-12-03)
+
+Synth + place + route of `c930_soc_top` on the Nexys Video part with
+`xc7a200t_nexys_video.xdc`, generics `ENABLE_NPU1=0 L2_NUM_SETS=32 CLK_DIV=2`
+(device `7a200t-sbg484`, speed file -1). The run stopped at the reports and
+wrote no bitstream.
+
+| Metric | Value |
+|--------|-------|
+| Clocks | `sys_clk` 100 MHz (10.000 ns); `core_clk` 50 MHz (20.000 ns, CLK_DIV=2) |
+| Setup WNS (`core_clk`) | **-5.495 ns** (1,843 failing endpoints) |
+| Setup TNS (`core_clk`) | -1,132.201 ns |
+| Setup WNS (`sys_clk`) | +7.787 ns (0 failing) |
+| Hold WHS | +0.024 ns (`core_clk`), +0.688 ns (`sys_clk`); 0 failing |
+| Pulse-width WPWS | +8.750 ns (`core_clk`), +4.500 ns (`sys_clk`); 0 failing |
+| Implied `core_clk` Fmax | **39.2 MHz** (25.495 ns worst path) |
+| Slice LUTs | 120,013 / 134,600 (89.16%) -- 116,316 logic + 3,697 memory |
+| Slice Registers (FFs) | 59,852 / 269,200 (22.23%) |
+| DSP48E1 | 244 / 740 (32.97%) |
+| RAMB36E1 + RAMB18E1 | 54 + 2 = 55 Block RAM tiles / 365 (15.07%) |
+| Slices | 32,992 / 33,650 (98.04%) |
+| DRC | 2 critical warnings, 930 warnings, 128 advisories -- 1,060 checks |
+
+`core_clk` misses 50 MHz. The 100 reported summary paths are led by 25 from
+`u_npu/u_csr/cur_dim_n_reg[6]_replica_1/C` to
+`u_npu/u_dma/watchdog_limit_reg[*]/D` (-5.495 ns), 25 from
+`u_npu/u_core/u_act/col0_reg[0]/C`, 9 from
+`u_cpu/u_riscv_core_mul_div/srcB_reg_reg[0]/C` and 3 from
+`u_npu/u_dma/m_axi_araddr_reg[1]/C`. The critical path here is the NPU
+CSR -> DMA path, not the FP16 accumulator chain that was critical on the -100T,
+and at 89% LUT / 98% slice utilisation this is as much a congestion problem as
+a logic-depth one. `run_synth.tcl` prints `1000 / (10 - WNS)`, a 100 MHz
+reference, so its `Fmax = 64.5 MHz` line is not the `core_clk` number; 39.2 MHz
+is.
+
+The two critical warnings are NSTD-1 and UCIO-1 on the unconstrained testbench
+ports `i_tb_rd_addr[4:8]` and `o_tb_rd_data[7:0]` (the XDC false-paths only
+`i_tb_wr_*`). They block `write_bitstream`, which is why this run stops at the
+reports.
+
+## Measured results (Vivado 2026.1 P&R, XC7A100TCSG324-1, Arty A7-100T)
 
 Routed with Vivado 2026.1 WebPACK on an 8 GB machine through WSL
 (native-filesystem work copy, `-jobs 2`). Target: Arty A7-100T board
@@ -60,7 +102,7 @@ Routed with Vivado 2026.1 WebPACK on an 8 GB machine through WSL
 | DSP48E1 | 43 / 240 (17.92%) |
 | RAMB36E1 | 8 / 135 (5.93%) |
 | DRC (post-impl) | **0 errors** (163 warnings: DSP pipelining + async RAM) |
-| **Bitstream** | `build/vivado/c930_soc_top.bit` (3.7 MB) |
+| **Bitstream** | written by that run as `c930_soc_top.bit` (3.7 MB); not kept in this tree |
 | **Critical path** | FP16 accumulator mantissa chain in PE(r1,c0): 21.4 ns |
 |   Logic | 7.0 ns (32.8%) -- 15x CARRY4 + 18x LUT |
 |   Route  | 14.4 ns (67.2%) -- routing-dominated |
@@ -79,53 +121,70 @@ and C write packing features from the ECP5 flow carry over unchanged.
 critical path is the same FP16 accumulator but Artix-7's CARRY4 slices cut the
 logic depth from 40 LUT levels to 33 levels + 15 CARRY4.
 
-## Out-of-context results (C4(b), Vivado 2026.1, xc7a200tfbg484-1)
+## Out-of-context results (C4(b), Vivado 2026.1, xc7a200t-1 die; board part xc7a200tsbg484-1)
 
 `synth_xilinx/ooc_synth.tcl` synthesizes, places and routes one module with a
 clock constraint and no I/O buffers, so the report is the logic and not the
-pinout. `run_ooc_c4b.sh` drives it. Every run below is a 10.000 ns constraint —
-100 MHz, the gate in grxcp's `pta_program_plan.md` — with the NPU runs given the
-shape `c930_soc_top` instantiates (`MAX_M=8 MAX_K=16 MAX_N=12`), because the
-module's own defaults are the §6.2 shape and its 262,144-bit A staging buffer
-infers no RAM.
+pinout. `run_ooc_c4b.sh` drives it; one run's cap is `OOC_TIMEOUT` (seconds:
+7200 by default, 14400 for `npu_ptmc`). **Provenance:** every number below is
+a 10.000 ns constraint — 100 MHz, the gate in grxcp's `pta_program_plan.md` —
+with the NPU runs given the shape `c930_soc_top` instantiates (`MAX_M=8 MAX_K=16
+MAX_N=12`), because the module's own defaults are the §6.2 shape and its
+262,144-bit A staging buffer infers no RAM. The array, calibration and CSR rows
+are 2026-12-04 runs on the SBG484 board part (`xc7a200tsbg484-1`), as is the
+`c930_npu_act` "stage 6 split" row, which the `act` run reproduced exactly as
+the FBG484 row had it. The two historical `c930_npu_act` rows ("as written",
+"shortened") are 2026-09-24 runs on `xc7a200tfbg484-1` for RTL states that no
+longer exist.
 
 | module | LUTs | FFs | DSP | BRAM | WNS | Fmax | limiting path |
 |---|---|---|---|---|---|---|---|
-| `c930_npu_top` (systolic array) | 56,600 | 35,066 | 226 | 3 | −7.229 | **58.0** | PE(3,7)→PE(4,7) FP16 accumulator, 17.2 ns, 74% route |
+| `c930_npu_top` (systolic array) | 65,524 | 36,159 | 241 | 4 | −15.001 | **40.0** | CSR→DMA: `u_csr/cur_dim_n_reg[2]`→`u_dma/watchdog_limit_reg[31]`, 25.0 ns, 22 levels, 74% logic |
 | `c930_npu_act` (as written) | 1,701¹ | 775 | 13 | 4¹ | −14.286 | **41.2** | stage 6 → `o_sat_count`, 37 levels |
 | `c930_npu_act` (stage 6 shortened) | 1,491 | 846 | 13 | 3 | −9.539 | **51.2** | same cone, 27 levels |
 | `c930_npu_act` (stage 6 split, `ACT_P` 8) | 1,713¹ | 905 | 13 | 4¹ | −8.016 | **55.5** | moves to stage 1: `xs_r_reg[6][0]` → `x1_reg[7]`, 28 levels |
 | `c930_pta_cal` (calibration engine) | 3,785 | 4,051 | 15 | 0 | −3.117 | **76.2** | |
-| `c930_npu_csr` (whole CSR) | 1,111 | 1,725 | 0 | 0 | **+3.685** | meets 100 MHz | |
+| `c930_npu_csr` (whole CSR) | 1,514 | 2,235 | 0 | 0 | **+3.411** | **151.8** | `act_iaddr_reg[6]`→`act_xs_mem_reg[3][16]`, 6.3 ns, 5 levels |
 
 ¹ synthesis cell counts; the rest are routed Slice LUTs and BRAM tiles. The two
 are not the same metric and should not be subtracted across the rows.
 
 The split moved S_ACT's critical path out of stage 6 and into stage 1's 48 × 32
 product — which is where grxcp's program plan said the risk was, and it was
-second in line behind a stage no estimate had named. At 55.5 MHz S_ACT is within
-2.5 MHz of the array's own 58.0, so further work on it buys little until the
-FP16 accumulator chain is addressed.
+second in line behind a stage no estimate had named. At 55.5 MHz S_ACT is now
+faster than the array build's 40.0, so further work on it buys nothing until the
+CSR→DMA coupling is addressed.
 
-**Nothing here reaches 100 MHz except the CSR**, and the array build's 58.0 MHz
-is the *digital baseline* — the FP16 accumulator chain between PEs, which is the
-same path the -100T run found at 21.4 ns and which no PTA work touches. On the
--100T the whole SoC routed at 44.6 MHz; one NPU alone on the -200T is 58.0 MHz,
-so the SoC's other logic and the wider device both matter, and neither closes
-100 MHz.
+**Nothing here reaches 100 MHz except the CSR.** The array build's 40.0 MHz is
+set by the CSR→DMA coupling between blocks — the FP16 accumulator chain between
+PEs, which was the old *digital baseline* and which no PTA work touches, is no
+longer the slowest path. The full four-core SoC routes `sys_clk` at ~121 MHz but
+`core_clk` at 39.2 MHz (WNS −5.495 ns, `doc/c930_architecture.md`), within a
+megahertz of this NPU block alone, so `core_clk` is waiting on the NPU and not
+on the surrounding logic; the -100T whole-SoC build's 44.6 MHz says a smaller
+device does not rescue 100 MHz either.
 
-### Two that did not synthesize on this VM
+### Two that have not synthesized on this VM
 
-* **`c930_npu_top` with `PTM_C`.** Peaked at 6,474 MB against a 5,926 MB WSL VM
-  and was still short of finishing synthesis after an hour of swapping, where
-  the array build routed in thirteen minutes. Abandoned.
+* **`c930_npu_top` with `PTM_C`.** The 2026-09-24 attempt peaked at 6,474 MB
+  against a 5,926 MB WSL VM and was still short of finishing synthesis after
+  an hour of swapping, where the array build routed in thirteen minutes. The
+  2026-12-04 attempt, after the overcommit and swappiness tuning, survives
+  memory: peak 5,364 MB, with 332 MB free at the end of Timing Optimization.
+  What killed it was the harness's own `timeout 7200`, 44 minutes into
+  Technology Mapping — 1:11:23 to reach that stage, stopped at 2:00:00, which
+  is the cap and not Vivado. That log is kept as
+  `build/ooc_npu_ptmc/vivado_121851_timeout.log` and the run has been
+  relaunched under a four-hour cap, now the script's `npu_ptmc` default, so its
+  numbers are still pending.
 * **`c930_ptm_c` alone.** Reached Technology Mapping and was still there after
   an hour, with four Vivado helper processes of about 1 GB each.
 
-Both want either a bigger WSL allocation than this VM has or `-jobs 1`, and
-neither is a statement about the design. The PTA's cost is therefore measured
+Neither is a statement about the design. The PTA's cost is therefore measured
 for the calibration engine and the CSR but **not** for the tile, which is the
-largest row of `pta_cpu_integration.md` §6.1 and is still owed.
+largest row of `pta_cpu_integration.md` §6.1 and is still owed — that row
+stays blank until `PTM_C` finishes or is abandoned, and the candidates are
+still a `-jobs 1` run and a bigger WSL allocation.
 
 ## Boot firmware: LEDs light on power-up
 
@@ -135,26 +194,37 @@ firmware (`c930/sw/npu_boot.c`). On board power-up the core boots straight
 into it: the firmware programs a fixed 2x4x2 INT8 GEMM over MMIO, the NPU DMA
 fetches A/B from the stub, and the result C = {1,2; 5,6} lands at 0x120.
 
-Expected LED behavior on the Arty:
+Expected LED behavior on the **Nexys Video** — `LED0`–`LED3` are the pins the
+XDC binds (`T14`, `T15`, `T16`, `U16`):
 
 | LED | Signal | Behavior |
 |-----|--------|----------|
-| LD4 | `o_npu_busy` | lights for the GEMM duration |
-| LD5 | `o_npu_done` | pulses on completion |
-| LD6 | `o_npu_error` | stays dark (0 errors) |
-| LD7 | `o_npu_irq` | pulses with done |
+| LED0 | `o_npu_busy` | lights for the GEMM duration |
+| LED1 | `o_npu_done` | pulses on completion |
+| LED2 | `o_npu_error` | stays dark (0 errors) |
+| LED3 | `o_npu_irq` | pulses with done |
 
 Verified end-to-end in simulation by `c930/tb/tb_kickoff.sv` (boots the exact
 stub + firmware that goes into the bitstream; `[KICK PASS] busy=1 done=1
-error=0`, C={1,2,5,6}). Program the board with:
+error=0`, C={1,2,5,6}). Program the board with a bitstream built for this part:
 
 ```bash
-openFPGALoader -b arty_a7_100t c930/build/vivado/c930_soc_top.bit
+# Nexys Video (XC7A200T-1SBG484C): bitstream and loader profile must agree.
+openFPGALoader -b <nexys-video-profile> c930/build/vivado/c930_soc_top.bit
 ```
 
-The board clock is divided to 50 MHz via CLK_DIV=2, keeping the core well
-below routed Fmax. The bitstream is timing-verified (WNS > 0 at 100 MHz,
-even more margin at 50 MHz) and DRC-clean.
+This tree has no such bitstream yet: the 2026-12-03 run stops at the reports
+because the unconstrained testbench ports are DRC critical warnings, and the
+bitstream the -100T run wrote is not in `build/vivado/` any more. `arty_a7_100t`
+is an **Arty A7-100T** profile and the -100T bitstream is Arty material —
+neither is a Nexys Video bitstream, so the command above needs both a build for
+`XC7A200T-1SBG484C` and that board's profile name from
+`openFPGALoader --list-boards`.
+
+The board clock is divided to 50 MHz via CLK_DIV=2. The -100T bitstream was
+timing-verified (WNS > 0 at 100 MHz, more margin at 50 MHz) and DRC-clean; the
+2026-12-03 -200T run does not close 50 MHz (WNS -5.495 ns, 39.2 MHz) and wrote
+no bitstream.
 
 ## WSL environment prerequisites (Windows 11 + WSL2 Ubuntu)
 
@@ -211,22 +281,28 @@ make impl       # ~20min -- full place + route + timing
 make reports
 ```
 
-## DDR3L (MT41K128M16JT-125) integration
+## DDR3 (board part MT41K256M16HA-187E; MIG part MT41K256M16HA-125) integration
 
-The Arty A7-100T has a 256 MB DDR3L chip directly connected to the FPGA.
-The c930_ddr3l module replaces the behavioral DDR stub (c930_ddr.sv) with
-a MIG 7 Series controller that bridges the CPU cache-line ports and NPU DMA
-to the real DDR3L chip.
+The Nexys Video has a 512 MB DDR3 chip directly connected to the FPGA — the
+board ships Micron `MT41K256M16HA-187E` (some revisions use
+`MT41K256M16TW-107`, Zentel `A3T4GF40ABF-GML` or `A3T4GF40BBF-HP`), 16-bit bus,
+routed to a 1.5 V-powered HR bank, as `xc7a200t_nexys_video.xdc` records.
+Digilent's MIG settings select the `MT41K256M16HA-125` part at a 2500 ps clock
+period (400 MHz memory clock, 800 MT/s) and 1.5 V — the same values
+`doc/phase0_linux_bringup_scope.md` §3 records. The c930_ddr3l module replaces
+the behavioral DDR stub (c930_ddr.sv) with a MIG 7 Series controller that
+bridges the CPU cache-line ports and NPU DMA to the real DDR3 chip.
 
 ### Architecture
 
-The DDR3L wrapper (rtl/c930_ddr3l.sv) has the same port list as c930_ddr,
-so c930_soc_top instantiates it unchanged via the `USE_DDR3L` parameter:
+The DDR wrapper (rtl/c930_ddr3l.sv) has the same port list as c930_ddr,
+so c930_soc_top instantiates it unchanged via the `USE_DDR3L` parameter
+(the generic, module and file names predate this fix):
 
 - `USE_DDR3L = 0` (default): behavioral DDR (simulation, ECP5 flow)
-- `USE_DDR3L = 1`: MIG DDR3L controller (Arty A7-100T synthesis)
+- `USE_DDR3L = 1`: MIG DDR3 controller (Nexys Video synthesis)
 
-The DDR3L wrapper includes:
+The wrapper includes:
 1. Cache-line → AXI4 bridge FSM (icache/dcache reads → 4-beat bursts)
 2. AXI4 arbiter (icache > dcache > NPU DMA priority)
 3. MIG 7 Series IP instantiation (AXI4 slave interface)
@@ -234,21 +310,44 @@ The DDR3L wrapper includes:
 
 ### MIG IP generation
 
-Before synthesis with DDR3L, the MIG IP must be generated:
+Before synthesis with the MIG DDR3 controller, the MIG IP must be generated
+for **this board's part**, and no checked-in script configures it. `mig_7series_arty_a7_100t.tcl`
+is the **Arty A7-100T** configuration — `MT41K128M16JT-125`, 256 MB, 16 bits,
+DDR3-1066 (tCK 1875 ps), FPGA part `xc7a100tcsg324-1` — so it generates a
+controller for the wrong board and the wrong chip. The Nexys Video script named
+in `doc/phase0_linux_bringup_scope.md` (`mig_7series_nexys_video_200t.tcl`)
+has not been written yet.
 
-```bash
-cd c930/synth_xilinx
-# Option A: Vivado GUI
-vivado -source mig_7series_arty_a7_100t.tcl
-# Option B: Vivado batch mode
-vivado -mode batch -source mig_7series_arty_a7_100t.tcl
+Create `mig_7series_0` in the MIG Customizer with:
+
+| Setting | Value |
+|---------|-------|
+| FPGA part | `xc7a200tsbg484-1` |
+| Memory part | `MT41K256M16HA-125` (MIG selection; the board ships `-187E`), 16 bits, 512 MB |
+| DRAM type / VDDQ | DDR3 / 1.5 V |
+| Max clock period | 2500 ps → 400 MHz memory clock, 800 MT/s |
+| Clock ratio / input clock | 4:1, 10000 ps (100 MHz) |
+| Data width | 16 |
+| Data mask / chip select | Enabled / disabled (single rank) |
+| CAS latency / CWL | 6 / 5 (Digilent `NexysVideoMIG.prj`) |
+| Output driver / Rtt | RZQ/6 / RZQ/6 |
+| Internal Vref / termination | Enabled, 0.750 V (bank 35) / 50 Ω |
+
+The Customizer derives tCK, CL, tRCD, tRFC and the other DRAM timings from
+the memory part, and the DDR pin sites from the board files (or the Pin
+Selection page); accept them unless the board schematic says otherwise. Then:
+
+```tcl
+create_ip -name mig_7series -vendor xilinx.com -library ip -module_name mig_7series_0
+# set the rows above in the Customizer, then generate the output products:
+generate_target all [get_files mig_7series_0.xci]
 ```
 
 This creates `mig_7series_0.xci` in the project directory. The MIG IP
-automatically constrains the DDR3L physical pins — you do NOT need to
+automatically constrains the DDR physical pins — you do NOT need to
 manually add ddr3_dq, ddr3_addr, etc. to the XDC.
 
-### Synthesis with DDR3L
+### Synthesis with the MIG DDR3 controller (`USE_DDR3L=1`)
 
 Update `create_project.tcl` to set the generic:
 ```tcl
@@ -260,17 +359,17 @@ Or override in the Makefile:
 make impl EXTRAGeneric="-generic USE_DDR3L 1"
 ```
 
-The DDR3L XDC (ddr3l.xdc) adds false-path constraints for the
-clock-domain crossing between core_clk and ui_clk.
+The DDR3 XDC (ddr3l.xdc, a historical file name) adds false-path constraints
+for the clock-domain crossing between core_clk and ui_clk.
 
-### DDR3L memory map
+### DDR3 memory map
 
-The DDR3L provides 256 MB of flat, byte-addressed memory:
+The DDR3 provides 512 MB of flat, byte-addressed memory:
 - 0x0000_0000 .. 0x0000_FFFF : first 64 KB (firmware + NPU buffers)
-- 0x0001_0000 .. 0x0FFF_FFFF : remainder (general data)
+- 0x0001_0000 .. 0x1FFF_FFFF : remainder (general data)
 
 The firmware must be loaded via JTAG/UART before the first boot,
-as DDR3L is volatile and uninitialized at power-up.
+as DDR3 is volatile and uninitialized at power-up.
 
 ## Output files
 
@@ -282,16 +381,26 @@ as DDR3L is volatile and uninitialized at power-up.
 | `build/vivado/post_impl_timing.rpt` | Post-implementation timing (definitive Fmax) |
 | `build/vivado/post_impl_timing_paths.rpt` | Top 100 critical paths |
 
-## Board connections
+## Board connections — Digilent Nexys Video pins
+
+These are the **Nexys Video Rev. A** (`XC7A200T-1SBG484C`) pin sites from
+`xc7a200t_nexys_video.xdc` — the file `create_project.tcl` adds, and the sites
+the 2026-12-03 run above synthesised and routed.
 
 | Signal | Pin | Description |
 |--------|-----|-------------|
-| `i_clk` | E3 | 100 MHz oscillator |
-| `i_rst_n` | N15 | Active-low reset button |
-| `o_npu_busy` | H17 | LD4 -- NPU busy indicator |
-| `o_npu_done` | K15 | LD5 -- NPU done indicator |
-| `o_npu_error` | J13 | LD6 -- NPU error indicator |
-| `o_npu_irq` | N14 | LD7 -- NPU IRQ indicator |
+| `i_clk` | R4 | 100 MHz oscillator (LVCMOS33) |
+| `i_rst_n` | G4 | Active-low reset button (LVCMOS15) |
+| `o_uart_txd` | AA19 | UART TX -> FTDI RX |
+| `i_uart_rxd` | V18 | FTDI TX -> UART RX |
+| `o_npu_busy` | T14 | LED0 -- NPU busy indicator (LVCMOS25) |
+| `o_npu_done` | T15 | LED1 -- NPU done indicator |
+| `o_npu_error` | T16 | LED2 -- NPU error indicator |
+| `o_npu_irq` | U16 | LED3 -- NPU IRQ indicator |
+
+The NPU1 status LEDs are constrained as well, though `ENABLE_NPU1=0` ties them
+off: `o_npu1_busy` V15 (LED4), `o_npu1_done` W16 (LED5), `o_npu1_error` W15
+(LED6), `o_npu1_irq` Y13 (LED7).
 
 ## What changes from the ECP5 flow
 
@@ -302,7 +411,7 @@ as DDR3L is volatile and uninitialized at power-up.
 | DSP slices | TRELLIS_DSP | DSP48E1 |
 | Constraints | `.lpf` | `.xdc` |
 | Router | nextpnr (open-source) | Vivado (proprietary) |
-| Measured Fmax | 29.6 MHz (seed 2) | **44.6 MHz** |
+| Measured Fmax | 29.6 MHz (seed 2) | **44.6 MHz** (-100T run) |
 
 ## What stays the same
 
@@ -317,10 +426,11 @@ as DDR3L is volatile and uninitialized at power-up.
 
 ## Customization
 
-### Different Arty board variant
+### Different board variant
 
 Change the `part` in `create_project.tcl`:
-- Arty A7-100T: `xc7a100tcsg324-1` (**current target** — `arty_a7_100t.xdc`)
+- Nexys Video: `xc7a200tsbg484-1` (**current target** — `xc7a200t_nexys_video.xdc`)
+- Arty A7-100T: `xc7a100tcsg324-1` (`arty_a7_100t.xdc`, the -100T run)
 - Arty A7-35T:   `xc7a35tcsg324-1` (too small for full NPU+DMA)
 - Nexys A7-100T: `xc7a100tcsg324-1` (same FPGA, more I/O; use `arty_a7_100t.xdc`)
 - Nexys A7-50T:  `xc7a50tcsg324-1` (borderline fit)
