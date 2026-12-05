@@ -58,9 +58,9 @@ netlist** — which voids the design identity that `G0_signoff.txt` signed on
 | 10 | `mcounteren`/`scounteren`, `sstatus` `SUM`/`MXR`/`UXL` | 1–2 weeks | Low |
 | 11 | `stimecmph` and the Sstc timer contract (or CLINT) | 1 week | Low |
 
-Adding packages 8–11 costs about one person-month, so the total stays a
-**6–9 month program with a small team**, before re-freeze, DFT rerun and a
-new shuttle slot. It is not a patch to the current submission.
+Adding packages 8–11 costs 1–2 person-months (5–7 weeks), so the total
+stays a **6–9 month program with a small team**, before re-freeze, DFT
+rerun and a new shuttle slot. It is not a patch to the current submission.
 
 ## 4. Impact on the gates and the schedule
 
