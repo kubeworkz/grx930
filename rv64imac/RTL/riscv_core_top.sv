@@ -1618,13 +1618,22 @@ u_riscv_core_dcache_top
     // gate it through (the decoder leaves memwrite=0 for A-extension ops).
     ,.i_data_from_core((ex_mem_pipe_memwrite || mem_main_decoder_amo || mem_main_decoder_sc) ? ex_mem_pipe_wd : 64'h0)
     ,.i_addr_from_core(ex_mem_pipe_alu_result)
-    ,.i_read(mem_cahce_read)
-    ,.i_write(ex_mem_pipe_memwrite)
+    // A flush (fault, trap entry, or mret in WB) drops the instruction in MEM
+    // but the decoder's read/write still reaches the D-cache: after the second
+    // GEMM's handler the mret cycle issued a fill for 0x000493E3 -- the stale
+    // MEM ALU result, not any live address: bit 18 is set and the low half
+    // does not match the completion page (0x9E08), so the crossbar decodes it
+    // as unmapped and never answers.  Suppress the access on the same cycle
+    // the flush retires it.  The A-extension inputs dispatch an access from
+    // IDLE as well, so a flushed AMO/LR/SC at the same stale address is
+    // gated too (i_amo_op only selects the operation and cannot start one).
+    ,.i_read(mem_cahce_read & ~csr_mem_flush)
+    ,.i_write(ex_mem_pipe_memwrite & ~csr_mem_flush)
     ,.i_size(ex_mem_pipe_size)
     ,.i_amo_op(mem_main_decoder_amo_op)
-    ,.i_amo(mem_main_decoder_amo)
-    ,.i_lr(mem_main_decoder_lr)
-    ,.i_sc(mem_main_decoder_sc)
+    ,.i_amo(mem_main_decoder_amo & ~csr_mem_flush)
+    ,.i_lr(mem_main_decoder_lr & ~csr_mem_flush)
+    ,.i_sc(mem_main_decoder_sc & ~csr_mem_flush)
     ,.o_stall(d_chache_stall)
     ,.o_data_to_core(read_data_mem)
     ,.o_store_fault(store_fault)
