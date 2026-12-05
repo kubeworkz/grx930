@@ -292,11 +292,12 @@ static void fw_run(int fd, uart_fw_mode mode)
                 (void)wr(fd, "E", 1);
                 continue;
             }
-            // A buffer outside DDR, which latches ERROR.
+            // A buffer outside DDR: the engine would flag an error, so
+            // latch ERROR, publish, and reply with the bare 'E' that
+            // handle_gemm sends after a failed completion.
             if (!gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
                 fw_status = FW_STATUS_ERROR;
                 fw_publish();
-                (void)wr(fd, "ERR_DIM", 7);
                 (void)wr(fd, "E", 1);
                 continue;
             }
