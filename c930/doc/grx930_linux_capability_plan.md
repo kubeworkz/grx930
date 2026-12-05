@@ -81,7 +81,7 @@ plan.
 
 **Newly found gaps.** The five gaps added after the first cut — `fence`/
 `fence.i` decode and I-cache maintenance (1 week), PMP CSRs and S/U checks
-(2–3 weeks), U-mode (1–2 weeks), `mcounteren`/`SUM`/`UXL` (1–2 weeks)
+(2–3 weeks), U-mode (2.2 weeks), `mcounteren`/`SUM`/`UXL` (1–2 weeks)
 and the `stimecmph` high half (1 week) — are packages 2 and 3:
 **1.7–2.1 PM**. The table's rows total **38.7–59.1 PM**.
 
