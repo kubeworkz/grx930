@@ -186,8 +186,11 @@ void uart_write_hex8(uint8_t val) {
 // trap and re-enters the handler forever (measured: mcause=2 at mepc=0x70,
 // ~12,000 entries, no C streamed).  The claim read takes the source (the
 // APLIC sets isv), seq and STATUS are published into the completion page,
-// and the same id written back completes it.  Machine interrupts stay
-// disabled, so no trap is taken with a handler that cannot return here.
+// and the same id written back completes it.  A claim of any other source
+// is counted in GRX_COMP_W_SPUR, as the handler counted every claim other
+// than source 1; 0 alone means nothing is pending.  Machine interrupts
+// stay disabled, so no trap is taken with a handler that cannot return
+// here.
 // The command path appends the counters and only then ACKs, so a host that
 // has the ACK has a whole record.  STATUS.DONE is *not* the completion
 // signal: it is a latch cleared only by the next START, so it cannot
@@ -234,15 +237,20 @@ static int wait_completions(uint32_t start, uint32_t count)
 {
     while ((uint32_t)(completion_seq() - start) < count) {
         // Claim the APLIC source.  The read returns 0 when nothing is
-        // pending and 1 for NPU0; either way it takes the source (isv), and
-        // the write back releases it.  seq and STATUS are published here,
-        // which is what the trap handler used to do.
+        // pending and 1 for NPU0; a claim takes the source (isv), so a
+        // non-zero id is written back to complete it.  seq and STATUS are
+        // published here, which is what the trap handler used to do.
         uint32_t src = APLIC_CLAIM;
         if (src == 1) {
             comp_page[GRX_COMP_W_SEQ]    = completion_seq() + 1;
             comp_page[GRX_COMP_W_STATUS] = NPU_STATUS;
-            APLIC_CLAIM = src;
+        } else if (src != 0) {
+            // The handler counted every claim of a source other than NPU0;
+            // the poll counts those too, but not the 0 of an empty claim.
+            comp_page[GRX_COMP_W_SPUR] = comp_page[GRX_COMP_W_SPUR] + 1;
         }
+        if (src != 0)
+            APLIC_CLAIM = src;
         if ((NPU_STATUS & NPU_STATUS_ERROR) &&
             !(NPU_QUEUE_STAT & NPU_QUEUE_OCC) &&
             !(NPU_STATUS & NPU_STATUS_BUSY))
