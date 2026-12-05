@@ -77,14 +77,21 @@ plan.
 | 9 | OpenSBI port, device tree, kernel config, initramfs | 4–6 | Medium |
 | 10 | Verification: MMU/S/U-mode unit + co-sim, Linux boot regression, existing suites | 6–10 | Medium |
 | 11 | Backend on the new die: synthesis, PnR, STA, DFT rerun, LVS, DRC | 8–12 | Medium |
-| | **Total** | **≈39–60 PM** | |
+| | **Total** | **≈38.5–59.5 PM** | |
+
+**Newly found gaps.** The five gaps added after the first cut — `fence`/
+`fence.i` decode and I-cache maintenance (1 week), PMP CSRs and S/U checks
+(2–3 weeks), U-mode (1–2 weeks), `mcounteren`/`SUM`/`UXL` (1–2 weeks)
+and the `stimecmph` high half (1 week) — are packages 2 and 3:
+**1.5–2.5 PM**. The table's rows total **38.5–59.5 PM**.
 
 **Phase 0 (work package 8) is scoped in** `phase0_linux_bringup_scope.md` —
 the board and MIG parameters, the stock core choice, the BootBox UART load path
 and the exact B1–B7 exit criterion.
 
-At 4–5 engineers that is **10–14 months**, with the DRAM PHY and backend as the
-variance. The FPGA phase is what makes the estimate credible: it proves MMU,
+At 4–5 engineers that is **7.7–14.9 months** (9.6–14.9 with 4,
+7.7–11.9 with 5), with the DRAM PHY and backend as the variance.
+The FPGA phase is what makes the estimate credible: it proves MMU,
 S-mode, SBI and the kernel port on real hardware with a known-good DDR3
 controller before any silicon is ordered.
 
@@ -115,17 +122,17 @@ and assembly.
 | 4. Silicon + bring-up | 4–6 months after shuttle | Linux prompt on the chip |
 
 Phase 0 onwards overlaps; total to working silicon is **13–19 months**, of
-which the engineering is 10–14 months and the rest is shuttle cadence.
+which the engineering is **7.7–14.9 months** and the rest is shuttle cadence.
 
 ## 7. Cost envelope
 
 | Item | Range | Basis |
 |---|---|---|
-| Engineering | 39–60 PM × €10k–€13k/PM = **€390k–€780k** | Loaded-cost assumption — **finance must replace this rate** |
+| Engineering | 38.5–59.5 PM × €10k–€13k/PM = **€385k–€775k** | Loaded-cost assumption — **finance must replace this rate** |
 | Die / shuttle | **€27k–€55k** | €913/mm² at 30–40 mm² (EUROPRACTICE), or a GF quote |
 | Package, board, DRAM, assembly | **€10k–€30k** | New board: the current vehicle has no DRAM |
 | NRE (masks if private run) | **€100k–€250k** | Recorded private-run range; shuttle avoids it |
-| **Planning envelope** | **≈€430k–€1.12M** | Excludes EDA licences already held |
+| **Planning envelope** | **≈€420k–€1.11M** | Excludes EDA licences already held |
 
 The engineering dominates. If that envelope is not available, the honest
 alternative is a Linux-capable *FPGA* product (Phase 0 alone, ~€40k–€80k) —
