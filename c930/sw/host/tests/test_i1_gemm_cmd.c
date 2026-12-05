@@ -10,7 +10,7 @@
 //                       over the last), and a 'Q' with M=9, K=17 or count=0
 //                       is refused before the FIFO: a bare 'E' with seq,
 //                       STATUS and C unchanged
-//   I4  refusal         a 'G' with M=0; seq unchanged, ERROR set, next 'G'
+//   I4  refusal         a 'G' with M=0; seq and STATUS untouched, next 'G'
 //                       completes
 //
 // The peer is tests/uart_fw_sim.c, which answers 'G' and 'Q' as
@@ -258,7 +258,7 @@ int main(void)
     model m;
     int32_t want[4], got[4];
     uint32_t page[GRX_COMP_WORDS];
-    uint32_t seq0;
+    uint32_t seq0, status0;
     grx_npu_gemm g;
 
     printf("I2-I4: the 'G'/'Q' command path over the UART carrier\n");
@@ -359,15 +359,17 @@ int main(void)
 
     // ---- I4: a refused start is not a completion --------------------------
 
-    seq0 = page[GRX_COMP_W_SEQ];
+    check("I4: the page reads before the refusal", page_read(m.n, page));
+    seq0    = page[GRX_COMP_W_SEQ];
+    status0 = page[GRX_COMP_W_STATUS];
 
     check_status("I4: a 'G' with M=0 is refused as GRX_E_ARG",
                  m.t->gemm(m.t, NPU_PREC_INT8, 0u, 2u, 3u), GRX_E_ARG);
 
     check("I4: the page reads after the refusal", page_read(m.n, page));
     check("I4: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);
-    check("I4: STATUS.ERROR is set",
-          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
+    check("I4: STATUS is untouched, as handle_gemm leaves it",
+          page[GRX_COMP_W_STATUS] == status0);
 
     check_status("I4: the next valid 'G' completes",
                  grx_npu_submit(m.n, &g), GRX_OK);

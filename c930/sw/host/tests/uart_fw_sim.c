@@ -283,9 +283,17 @@ static void fw_run(int fd, uart_fw_mode mode)
             if (!rd(fd, &prec, 1) || !rd(fd, &m, 1) ||
                 !rd(fd, &n, 1) || !rd(fd, &k, 1))
                 return;
+            // A dim the firmware refuses is answered with "ERR_DIM" + 'E'
+            // and nothing else: handle_gemm returns before it publishes,
+            // so seq, STATUS and C are as they were.
             if (m < 1u || m > FW_MAX_M || n < 1u || n > FW_MAX_N ||
-                k < 1u || k > FW_MAX_K ||
-                !gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
+                k < 1u || k > FW_MAX_K) {
+                (void)wr(fd, "ERR_DIM", 7);
+                (void)wr(fd, "E", 1);
+                continue;
+            }
+            // A buffer outside DDR, which latches ERROR.
+            if (!gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
                 fw_status = FW_STATUS_ERROR;
                 fw_publish();
                 (void)wr(fd, "ERR_DIM", 7);
