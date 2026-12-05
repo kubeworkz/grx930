@@ -121,8 +121,10 @@ and assembly.
 | 3. Backend | 3–4 months | Clean PnR, STA at 40 ns, DFT and LVS evidence |
 | 4. Silicon + bring-up | 4–6 months after shuttle | Linux prompt on the chip |
 
-Phase 0 onwards overlaps; total to working silicon is **13–19 months**, of
-which the engineering is **7.7–14.9 months** and the rest is shuttle cadence.
+Run back to back, the five phases sum to **16–23 months**. Phases 0–3
+overlap, and the 3–4 months that overlap saves bring the calendar to
+**13–19 months**. At 4–5 engineers the 38.5–59.5 PM is **7.7–14.9 months**
+of engineering, and the rest is the shuttle cadence.
 
 ## 7. Cost envelope
 
