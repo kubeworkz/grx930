@@ -179,12 +179,19 @@ void uart_write_hex8(uint8_t val) {
 // ============================================================================
 // G4 - completion IRQ contract
 // ----------------------------------------------------------------------------
-// NPU0's o_irq is APLIC source 1 (rising edge, priority 3).  The handler
-// claims and completes the source and publishes seq and STATUS into the
-// completion page.  The command path appends the counters and only then ACKs,
-// so a host that has the ACK has a whole record.  STATUS.DONE is *not* the
-// completion signal: it is a latch cleared only by the next START, so it
-// cannot identify which command finished (c930_npu_csr.sv header).
+// NPU0's o_irq is APLIC source 1 (rising edge, priority 3).  The source is
+// still claimed and completed, but from the wait loop instead of a trap
+// vector: this core drops the mret redirect, so a handler's mret falls
+// through into the halfword padding after it, takes an illegal-instruction
+// trap and re-enters the handler forever (measured: mcause=2 at mepc=0x70,
+// ~12,000 entries, no C streamed).  The claim read takes the source (the
+// APLIC sets isv), seq and STATUS are published into the completion page,
+// and the same id written back completes it.  Machine interrupts stay
+// disabled, so no trap is taken with a handler that cannot return here.
+// The command path appends the counters and only then ACKs, so a host that
+// has the ACK has a whole record.  STATUS.DONE is *not* the completion
+// signal: it is a latch cleared only by the next START, so it cannot
+// identify which command finished (c930_npu_csr.sv header).
 // ============================================================================
 #define APLIC_BASE        0x40004000ULL
 #define APLIC_PRIO_1      (*(volatile uint32_t *)(APLIC_BASE + 0x00))
@@ -196,66 +203,14 @@ void uart_write_hex8(uint8_t val) {
 static volatile uint32_t *const comp_page =
     (volatile uint32_t *)(uintptr_t)GRX_COMP_ADDR;
 
-// Compiled as one asm blob: a C epilogue would land after the mret and the
-// interrupted context's ret would re-enter it (sw/npu_test.c, trap test).
-__attribute__((noinline, aligned(4), used))
-static void npu_irq_handler(void)
-{
-    asm volatile(
-        "addi sp, sp, -32\n\t"
-        "sd   ra, 24(sp)\n\t"
-        "sd   t0, 16(sp)\n\t"
-        "sd   t1,  8(sp)\n\t"
-        "sd   t2,  0(sp)\n\t"
-        "li   t0, 0x40004000\n\t"
-        "lw   t1, 0x14(t0)\n\t"      /* claim the highest-priority source */
-        "sw   t1, 0x14(t0)\n\t"      /* complete it */
-        "li   t2, 1\n\t"
-        "bne  t1, t2, 9f\n\t"        /* source 1 is NPU0 completion */
-        "li   t0, 0x9E00\n\t"
-        "lw   t1, 8(t0)\n\t"         /* seq */
-        "addi t1, t1, 1\n\t"
-        "sw   t1, 8(t0)\n\t"
-        "li   t2, 0x40000000\n\t"
-        "lw   t1, 4(t2)\n\t"         /* STATUS snapshot */
-        "li   t2, 0x9E00\n\t"
-        "sw   t1, 12(t2)\n\t"
-        "j    8f\n\t"
-        "9:\n\t"
-        "li   t0, 0x9E00\n\t"
-        "lw   t1, 36(t0)\n\t"        /* spurious claims */
-        "addi t1, t1, 1\n\t"
-        "sw   t1, 36(t0)\n\t"
-        "8:\n\t"
-        "ld   t2,  0(sp)\n\t"
-        "ld   t1,  8(sp)\n\t"
-        "ld   t0, 16(sp)\n\t"
-        "ld   ra, 24(sp)\n\t"
-        "addi sp, sp, 32\n\t"
-        ".word 0x30200073\n\t"       /* mret */
-        ::: "memory");
-}
-
 static void npu_irq_init(void)
 {
-    // The CSRs are written as raw encodings: the firmware is built for
-    // rv64imac, whose -march string has no Zicsr.
-    register unsigned long long t0 asm("t0");
-
     APLIC_PRIO_1      = 3;
     APLIC_SOURCECFG_1 = 2;      // rising edge: o_irq is a one-cycle pulse
     APLIC_THRESHOLD   = 0;
     APLIC_ENABLE_M    = 0x2;    // source 1 (NPU0) only; UART stays polled
-
-    t0 = (unsigned long long)(uintptr_t)npu_irq_handler;
-    asm volatile(".word 0x30529073" :: "r"(t0));   // csrrw x0, mtvec, t0
-    t0 = 0x800ULL;                                  // mie.MEIE
-    asm volatile(".word 0x3042A073" :: "r"(t0));   // csrrs x0, mie, t0
-    t0 = 0x8ULL;                                    // mstatus.MIE
-    asm volatile(".word 0x3002A073" :: "r"(t0));   // csrrs x0, mstatus, t0
-    // Slip buffer: this core can capture mepc a couple of instructions ahead
-    // of the MIE write (sw/npu_test.c and sw/gen_aplic_test.py both do this).
-    asm volatile("nop; nop; nop; nop" ::: "memory");
+    // Machine interrupts stay disabled: wait_completions() claims the source
+    // (see the contract above), so no trap is taken on this core.
 }
 
 static void completion_page_init(void)
@@ -278,6 +233,16 @@ static uint32_t completion_seq(void)
 static int wait_completions(uint32_t start, uint32_t count)
 {
     while ((uint32_t)(completion_seq() - start) < count) {
+        // Claim the APLIC source.  The read returns 0 when nothing is
+        // pending and 1 for NPU0; either way it takes the source (isv), and
+        // the write back releases it.  seq and STATUS are published here,
+        // which is what the trap handler used to do.
+        uint32_t src = APLIC_CLAIM;
+        if (src == 1) {
+            comp_page[GRX_COMP_W_SEQ]    = completion_seq() + 1;
+            comp_page[GRX_COMP_W_STATUS] = NPU_STATUS;
+            APLIC_CLAIM = src;
+        }
         if ((NPU_STATUS & NPU_STATUS_ERROR) &&
             !(NPU_QUEUE_STAT & NPU_QUEUE_OCC) &&
             !(NPU_STATUS & NPU_STATUS_BUSY))
