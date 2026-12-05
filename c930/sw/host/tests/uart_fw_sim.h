@@ -12,9 +12,9 @@
 // ordinary grx_uart carrier on the slave side, so every byte crosses a real
 // tty line discipline.
 //
-// It is not the firmware: it does not run a GEMM, and it does not emit the
-// boot banner.  The 'G'/'Q' command path is not modelled, because the host
-// carrier has no way to issue it yet.
+// It is not the firmware: it computes GEMMs in C rather than on hardware,
+// and it does not emit the boot banner.  Its 'G' and 'Q' paths speak the
+// firmware's framing, on the FW_GEMM_A/B/C and FW_F0_A/B/C buffers.
 // -----------------------------------------------------------------------------
 
 #ifndef UART_FW_SIM_H
