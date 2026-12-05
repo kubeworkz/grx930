@@ -196,9 +196,9 @@ static void fw_descriptor(void)
     d[GRX_DESC_W_COMPVER]  = GRX_COMP_VERSION;
     d[GRX_DESC_W_FLAGS]    = GRX_DESC_FLAG_IRQ | GRX_DESC_FLAG_COMP_PAGE |
                               GRX_DESC_FLAG_TILE_LIMITS;
-    d[GRX_DESC_W_A]        = 0x8000u;
-    d[GRX_DESC_W_B]        = 0x8800u;
-    d[GRX_DESC_W_C]        = 0x9000u;
+    d[GRX_DESC_W_A]        = FW_GEMM_A;
+    d[GRX_DESC_W_B]        = FW_GEMM_B;
+    d[GRX_DESC_W_C]        = FW_GEMM_C;
 }
 
 // ---- Completion page (G4) --------------------------------------------------
