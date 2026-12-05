@@ -40,11 +40,9 @@
 #define FW_MAX_N 12u
 #define FW_MAX_K 16u
 
-// The GEMM command's fixed buffers and the 'Q' feed buffers
-// (sw/firmware/uart_gemm_test.c).
-#define FW_GEMM_A 0x9000u
-#define FW_GEMM_B 0x9400u
-#define FW_GEMM_C 0x9800u
+// The 'Q' feed buffers (sw/firmware/uart_gemm_test.c).  The GEMM command's
+// fixed A/B/C bases are in uart_fw_sim.h, so U5 checks the descriptor
+// against the same values this file computes on.
 #define FW_F0_A   0x8000u
 #define FW_F0_B   0xC000u
 #define FW_F0_C   0xC800u

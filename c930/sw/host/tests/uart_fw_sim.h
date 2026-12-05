@@ -35,6 +35,12 @@ typedef enum {
     UART_FW_FAULT_CHUNK     // one-shot: refuse the first legal command, code 3
 } uart_fw_mode;
 
+// The GEMM command's fixed A/B/C bases in the simulated DDR, which the
+// descriptor publishes and U5 checks (uart_gemm_test.c GEMM_A/B/C_ADDR).
+#define FW_GEMM_A 0x9000u
+#define FW_GEMM_B 0x9400u
+#define FW_GEMM_C 0x9800u
+
 // Counters the child hands back when it exits.  A test that says "64 chunks"
 // should be able to show 64 commands arrived, not just infer it.
 typedef struct {
