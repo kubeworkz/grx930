@@ -10,8 +10,8 @@
 //                       over the last), and a 'Q' with M=9, K=17 or count=0
 //                       is refused before the FIFO: a bare 'E' with seq,
 //                       STATUS and C unchanged
-//   I4  refusal         a 'G' with M=0; seq and STATUS untouched, next 'G'
-//                       completes
+//   I4  refusal         a 'G' with M=0 (raw: "ERR_DIM" + 'E'); seq and
+//                       STATUS untouched, next 'G' completes
 //
 // The peer is tests/uart_fw_sim.c, which answers 'G' and 'Q' as
 // sw/firmware/uart_gemm_test.c does -- it programs the fixed A/B/C buffers,
@@ -370,6 +370,40 @@ int main(void)
     check("I4: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);
     check("I4: STATUS is untouched, as handle_gemm leaves it",
           page[GRX_COMP_W_STATUS] == status0);
+
+    // A raw 'G' with M=0 asserts the refusal's bytes.  The driver sends
+    // the same frame (it checks only the byte widths) but drains the reply
+    // without comparing it, so only this frame checks "ERR_DIM" + 'E'.
+    {
+        uint8_t cmd[5], reply[8];
+        const uint8_t text[8] = { 'E', 'R', 'R', '_', 'D', 'I', 'M', 'E' };
+        int32_t got[4];
+
+        cmd[0] = 'G';
+        cmd[1] = (uint8_t)NPU_PREC_INT8;
+        cmd[2] = 0u;    // M
+        cmd[3] = 2u;    // N
+        cmd[4] = 3u;    // K
+
+        check("I4: the raw 'G' frame is written",
+              raw_write(m.raw, cmd, sizeof cmd));
+        check("I4: a raw 'G' with M=0 gets \"ERR_DIM\" + 'E'",
+              raw_read(m.raw, reply, sizeof reply) &&
+              memcmp(reply, text, sizeof text) == 0);
+
+        check("I4: the page reads after the raw 'G'", page_read(m.n, page));
+        check("I4: the raw 'G' leaves seq unchanged",
+              page[GRX_COMP_W_SEQ] == seq0);
+        check("I4: the raw 'G' leaves STATUS untouched",
+              page[GRX_COMP_W_STATUS] == status0);
+
+        memset(got, 0, sizeof got);
+        check_status("I4: C reads after the raw 'G'",
+                     grx_npu_download(m.n, F0_C_ADDR, got, sizeof got),
+                     GRX_OK);
+        check("I4: the raw 'G' leaves C untouched",
+              memcmp(want, got, sizeof got) == 0);
+    }
 
     check_status("I4: the next valid 'G' completes",
                  grx_npu_submit(m.n, &g), GRX_OK);
