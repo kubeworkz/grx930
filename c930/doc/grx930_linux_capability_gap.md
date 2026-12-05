@@ -52,11 +52,14 @@ netlist** — which voids the design identity that `G0_signoff.txt` signed on
 | 4 | UART register map or kernel driver | 4.3 weeks | Low |
 | 5 | DRAM controller + PHY + pads on GF180MCU | 26–43 weeks | **High** — no PDK PHY; custom PHY at 180 nm is the schedule risk |
 | 6 | Boot path, OpenSBI port, device tree, kernel config, rootfs | 17.3–26 weeks | Medium |
-| 7 | Integration, Linux-boot simulation, silicon bring-up plan | 6–10 weeks | Medium |
+| 7 | Integration and silicon bring-up planning | 6–10 weeks | Medium |
 | 8 | `fence`/`fence.i` decode and I-cache maintenance | 1 week | Low |
 | 9 | PMP: `pmpcfg`/`pmpaddr`, S/U checks | 2–3 weeks | Low |
 | 10 | `mcounteren`/`scounteren`, `sstatus` `SUM`/`MXR`/`UXL` | 1–2 weeks | Low |
 | 11 | `stimecmph` and the Sstc timer contract (or CLINT) | 1 week | Low |
+
+Row 7 is integration and planning only: the MMU/S/U-mode unit benches and
+regression runs are plan package 10, priced there at 6–10 PM (26–43 weeks).
 
 Adding packages 8–11 costs 1.2–1.6 person-months (5–7 weeks), so the total
 is now **4.4–8.4 months** with a small team, before re-freeze, DFT rerun
