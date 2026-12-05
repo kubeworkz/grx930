@@ -104,6 +104,14 @@ module riscv_core_csr_unit(
 
     //machine mode instructions
     input  logic                   i_csr_unit_mret_wb,
+    //A return in flight: mret/sret in EX and MEM (the WB one is
+    //i_csr_unit_mret_wb / i_csr_unit_sret).  A return is older than the
+    //instructions behind it, so those must not take a trap first.
+    input  logic                   i_csr_unit_return_exe,
+    input  logic                   i_csr_unit_return_mem,
+    //A taken branch/jump sits in EX.  It is older than the instruction in
+    //ID and will redirect the PC, so that instruction must not trap first.
+    input  logic                   i_csr_unit_redirect_exe,
     input  logic                   i_csr_unit_ecall,
     input  logic                   i_csr_unit_ebreak,
     input  logic                   i_csr_unit_sret,     //not connected yet
@@ -549,7 +557,7 @@ begin:trap_setup_proc
 
                
                 //illegal instruction exception
-                else if (i_csr_unit_illegal_instr_id || i_csr_unit_illegal_instr_exe)
+                else if (trap_illegal_id || trap_illegal_exe)
                   begin
                     current_state <= setting_up;
                       case (current_mode)
@@ -593,7 +601,7 @@ begin:trap_setup_proc
 
 
                 //instruction address misaligned exception
-                else if (i_csr_unit_instr_addr_misaligned)
+                else if (trap_misaligned)
                   begin
                     current_state <= setting_up;
                       case (current_mode)
@@ -638,7 +646,7 @@ begin:trap_setup_proc
                 
 
                 //ecall instruction generates ecall exception
-                else if (i_csr_unit_ecall)
+                else if (trap_ecall)
                   begin
                     current_state <= setting_up;
                     trap_pc_reg <= i_csr_unit_pc;   // pipelined: committed to mepc in setting_up
@@ -653,7 +661,7 @@ begin:trap_setup_proc
                 
 
                 //ebreak instruction generates ebreak exception
-                else if (i_csr_unit_ebreak)
+                else if (trap_ebreak)
                   begin
                     current_state <= setting_up;
                       case (current_mode)
@@ -696,7 +704,7 @@ begin:trap_setup_proc
                   end
 
 
-                else if (i_csr_unit_sw_access_fault)
+                else if (trap_sw_fault)
                   begin
                     current_state <= setting_up;
                       case (current_mode)
@@ -739,7 +747,7 @@ begin:trap_setup_proc
                   end
 
 
-                else if (i_csr_unit_lw_access_fault)
+                else if (trap_lw_fault)
                   begin
                     current_state <= setting_up;
                       case (current_mode)
@@ -1056,7 +1064,37 @@ always_comb
 
 
  //pending exception
- assign pending_exception = (i_csr_unit_illegal_instr_id | i_csr_unit_illegal_instr_exe | i_csr_unit_instr_addr_misaligned | i_csr_unit_ecall | i_csr_unit_ebreak);
+ //
+ // A trap commits in program order: an instruction younger than an mret or
+ // sret must not raise one.  The return is in EX/MEM/WB while the younger
+ // instruction is in ID/EX/MEM, and when the return retires it redirects the
+ // PC and squashes everything behind it.  Without this gate the halfword
+ // padding after a trap handler raised an illegal-instruction trap while the
+ // handler's mret was already in MEM: the trap overwrote mepc and the mret
+ // returned to the padding it had just trapped on (measured: PC
+ // 0x6a -> 0x6e -> 0x70, mcause=2 at mepc=0x70, then the mret redirected
+ // to 0x70 and trapped again, forever).
+ wire rtrn_wb   = i_csr_unit_mret_wb | i_csr_unit_sret;
+ wire rtrn_mem2 = i_csr_unit_return_mem | rtrn_wb;
+ wire rtrn_exe2 = i_csr_unit_return_exe | rtrn_mem2;
+ // A taken branch/jump also commits in program order: the core resolves it in
+ // EX, while the halfword fetched behind it (the sequential PC) is still in ID.
+ // Without this term the padding after an unconditional `j` at the end of
+ // .text raised an illegal-instruction trap (measured: mcause=2, mepc=0xece)
+ // that cleared mstatus.MIE without entering the handler, so the next
+ // completion interrupt was never delivered and wait_completions spun
+ // forever.  The EX instruction is older than the ID one and squashes it, so
+ // the ID instruction must not trap when EX is redirecting.
+ wire redirect_exe = i_csr_unit_redirect_exe;
+ wire sqsh_id  = ~rtrn_exe2 & ~redirect_exe;
+ wire trap_illegal_id  = i_csr_unit_illegal_instr_id & sqsh_id;
+ wire trap_illegal_exe = i_csr_unit_illegal_instr_exe & ~rtrn_mem2;
+ wire trap_misaligned  = i_csr_unit_instr_addr_misaligned & ~rtrn_mem2;
+ wire trap_ecall       = i_csr_unit_ecall & sqsh_id;
+ wire trap_ebreak      = i_csr_unit_ebreak & sqsh_id;
+ wire trap_sw_fault    = i_csr_unit_sw_access_fault & ~rtrn_wb;
+ wire trap_lw_fault    = i_csr_unit_lw_access_fault & ~rtrn_wb;
+ assign pending_exception = (trap_illegal_id | trap_illegal_exe | trap_misaligned | trap_ecall | trap_ebreak);
 
 
 //interrupt handler address
@@ -1095,10 +1133,10 @@ wire intr_pending = intr_pend_m | intr_pend_s;
 wire [`XLEN-1:0] intr_trap_pc = (i_csr_unit_pc == `XLEN'd0) ? mepc : i_csr_unit_pc;
 
 //flush signals
-assign csr_flush_mem = i_csr_unit_lw_access_fault | i_csr_unit_sw_access_fault | (intr_pending & i_csr_unit_mem_wen) | (i_csr_unit_mret_wb | i_csr_unit_sret);
-assign csr_flush_exe = csr_flush_mem | i_csr_unit_illegal_instr_exe | i_csr_unit_instr_addr_misaligned | intr_pending;
+assign csr_flush_mem = trap_lw_fault | trap_sw_fault | (intr_pending & i_csr_unit_mem_wen) | rtrn_wb;
+assign csr_flush_exe = csr_flush_mem | trap_illegal_exe | trap_misaligned | intr_pending;
 assign csr_flush_id  = csr_flush_exe | pending_exception | intr_pending;
-assign csr_flush_if  = pending_exception |(current_state == setting_up) | intr_pending | (i_csr_unit_mret_wb | i_csr_unit_sret);
+assign csr_flush_if  = pending_exception |(current_state == setting_up) | intr_pending | rtrn_wb;
 
 
 assign o_csr_unit_mem_flush = csr_flush_mem;

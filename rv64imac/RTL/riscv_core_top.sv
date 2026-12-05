@@ -249,6 +249,11 @@ logic [31:0] csr_instr_stg1;
 logic [31:0] csr_instr;
 logic        csr_wen_wb;
 logic        csr_store_fault;
+// A return (mret/sret) in flight, older than the instructions behind it.
+// The CSR unit uses these to keep a younger exception from preempting
+// the return's PC redirect (see its pending-exception gate).
+wire csr_return_exe = mret_ex | sret_ex;
+wire csr_return_mem = mret_mem | sret_mem;
 
 //----------------------------------//
 //-------------IF Stage-------------//
@@ -1890,6 +1895,8 @@ u_riscv_core_csr_unit
     //external interrupts
   ,.i_csr_unit_mexternal(i_riscv_core_external_interrupt_m)
   ,.i_csr_unit_sexternal(i_riscv_core_external_interrupt_s)
+    //a taken branch/jump in EX squashes the instruction in ID
+  ,.i_csr_unit_redirect_exe(pcsrc_ex)
   ,.o_csr_unit_ack(o_riscv_core_ack)
     //CSR instructions signals      
   ,.i_csr_unit_csr_wen(csr_wen_wb)
@@ -1905,6 +1912,8 @@ u_riscv_core_csr_unit
   ,.o_csr_unit_mux1(pc_cntrl_wb)
     //machine mode instructions
   ,.i_csr_unit_mret_wb(mret_wb)
+  ,.i_csr_unit_return_exe(csr_return_exe)
+  ,.i_csr_unit_return_mem(csr_return_mem)
   ,.i_csr_unit_ecall(ecall_id)
   ,.i_csr_unit_ebreak(ebreak_id)
   ,.i_csr_unit_sret(sret_wb)
