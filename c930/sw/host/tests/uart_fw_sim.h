@@ -3,9 +3,10 @@
 // -----------------------------------------------------------------------------
 // uart_fw_sim.h -- a simulated v1 firmware on the far end of a pty.
 //
-// U1-U6 (doc/G3_bulk_ddr_upload.md) are tests of the wire, so they need
-// something that answers like sw/firmware/uart_gemm_test.c does.  This is that
-// peer: the same 'U'/'D' two-phase framing, the same window and chunk rules
+// U1-U6 (doc/G3_bulk_ddr_upload.md) and I2-I4 (tests/test_i1_gemm_cmd.c,
+// doc/G4_completion_contract.md) are tests of the wire, so they need a peer
+// that answers like sw/firmware/uart_gemm_test.c does.  This is that peer:
+// the same 'U'/'D' two-phase framing, the same window and chunk rules
 // from sw/firmware/grx_bulk.h, the same CRC, the same "ERR_BULK" reply, and a
 // 64 KB DDR with the descriptor page the firmware publishes at boot.  It runs
 // in a forked child on the master side of a pty; the driver under test is the
