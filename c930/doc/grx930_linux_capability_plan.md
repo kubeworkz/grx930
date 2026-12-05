@@ -64,6 +64,8 @@ plan.
 
 ## 4. Work breakdown
 
+Week figures convert at 4.33 weeks per person-month.
+
 | # | Work package | Person-months | Risk |
 |---|---|---|---|
 | 1 | MMU: Sv39 walker, `satp`, `sfence.vma`, access faults | 5–7 | Medium |

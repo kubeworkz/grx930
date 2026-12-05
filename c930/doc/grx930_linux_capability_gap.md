@@ -44,6 +44,8 @@ netlist** — which voids the design identity that `G0_signoff.txt` signed on
 
 ## 3. Work packages
 
+Week figures convert at 4.33 weeks per person-month.
+
 | # | Package | Rough effort | Risk |
 |---|---|---|---|
 | 1 | MMU: Sv39 walker, `satp`, `sfence.vma`, TLB (or walker with cache) | 21.7–30.3 weeks + verification | Medium — well-understood, but invasive to the pipeline |
