@@ -12,6 +12,8 @@
 //                       STATUS and C unchanged
 //   I4  refusal         a 'G' with M=0 (raw: "ERR_DIM" + 'E'); seq and
 //                       STATUS untouched, next 'G' completes
+//   I5  failure         a raw 'G' the engine cannot run: a bare 'E', seq
+//                       unchanged, STATUS.ERROR published, C untouched
 //
 // The peer is tests/uart_fw_sim.c, which answers 'G' and 'Q' as
 // sw/firmware/uart_gemm_test.c does -- it programs the fixed A/B/C buffers,
@@ -79,12 +81,12 @@ typedef struct {
     uart_fw fw;
 } model;
 
-static int model_start(model *m)
+static int model_start(model *m, uart_fw_mode mode)
 {
     memset(m, 0, sizeof *m);
     m->raw = -1;
 
-    if (uart_fw_spawn(&m->fw, m->path, sizeof m->path, UART_FW_NORMAL) != 0) {
+    if (uart_fw_spawn(&m->fw, m->path, sizeof m->path, mode) != 0) {
         check("the pty firmware simulator starts", 0);
         return 0;
     }
@@ -265,7 +267,7 @@ int main(void)
 
     reference(want);
 
-    if (!model_start(&m))
+    if (!model_start(&m, UART_FW_NORMAL))
         return 1;
 
     check_status("I2: enumerate over UART",
@@ -412,6 +414,51 @@ int main(void)
     check("I4: and STATUS is DONE without ERROR",
           (page[GRX_COMP_W_STATUS] & STATUS_DONE) != 0u &&
           (page[GRX_COMP_W_STATUS] & STATUS_ERROR) == 0u);
+
+    model_stop(&m);
+
+    // ---- I5: a failed GEMM -------------------------------------------------
+
+    // A GEMM the engine cannot complete makes the firmware publish
+    // STATUS.ERROR and reply with a bare 'E' (handle_gemm after a failed
+    // completion).  Only a raw frame sees both, since the driver turns the
+    // error into a status.  The injected fault lands before the compute, so
+    // C is left as it was.
+    if (!model_start(&m, UART_FW_FAULT_GEMM)) {
+        printf("\n%d checks, %d failed\n", checks, failures);
+        return failures ? 1 : 0;
+    }
+
+    check("I5: the page reads", page_read(m.n, page));
+    seq0 = page[GRX_COMP_W_SEQ];
+
+    {
+        uint8_t cmd[5], reply;
+        const int32_t zero[4] = { 0, 0, 0, 0 };
+        int32_t got[4];
+
+        cmd[0] = 'G';
+        cmd[1] = (uint8_t)NPU_PREC_INT8;
+        cmd[2] = 2u;    // M
+        cmd[3] = 2u;    // N
+        cmd[4] = 3u;    // K
+
+        check("I5: the raw 'G' frame is written",
+              raw_write(m.raw, cmd, sizeof cmd));
+        check("I5: a failed GEMM replies with a bare 'E'",
+              raw_read(m.raw, &reply, 1) && reply == 'E');
+
+        check("I5: the page reads after the failure", page_read(m.n, page));
+        check("I5: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);
+        check("I5: STATUS.ERROR is published",
+              (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
+
+        memset(got, 0, sizeof got);
+        check_status("I5: C reads after the failure",
+                     grx_npu_download(m.n, GRX_GEMM_C_ADDR, got,
+                                      sizeof got), GRX_OK);
+        check("I5: and C is untouched", memcmp(zero, got, sizeof got) == 0);
+    }
 
     model_stop(&m);
 

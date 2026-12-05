@@ -33,7 +33,8 @@ typedef enum {
     UART_FW_NORMAL = 0,     // answers as the firmware does
     UART_FW_FAULT_RANGE,    // one-shot: refuse the first legal command, code 1
     UART_FW_FAULT_CRC,      // one-shot: refuse the first legal payload, code 2
-    UART_FW_FAULT_CHUNK     // one-shot: refuse the first legal command, code 3
+    UART_FW_FAULT_CHUNK,    // one-shot: refuse the first legal command, code 3
+    UART_FW_FAULT_GEMM      // one-shot: fail the first 'G' before it writes C
 } uart_fw_mode;
 
 // The GEMM command's fixed A/B/C bases in the simulated DDR, which the

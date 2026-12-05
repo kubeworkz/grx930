@@ -292,10 +292,16 @@ static void fw_run(int fd, uart_fw_mode mode)
                 (void)wr(fd, "E", 1);
                 continue;
             }
-            // A buffer outside DDR: the engine would flag an error, so
-            // latch ERROR, publish, and reply with the bare 'E' that
-            // handle_gemm sends after a failed completion.
-            if (!gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
+            // A buffer outside DDR, or the injected one-shot, means the
+            // GEMM cannot complete: latch ERROR, publish, and reply with
+            // the bare 'E' that handle_gemm sends after a failed
+            // completion.  The injected fault fires before the compute,
+            // so C is left as it was.
+            int fail = !fault_used && mode == UART_FW_FAULT_GEMM;
+            if (fail)
+                fault_used = 1;
+            if (fail ||
+                !gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
                 fw_status = FW_STATUS_ERROR;
                 fw_publish();
                 (void)wr(fd, "E", 1);
