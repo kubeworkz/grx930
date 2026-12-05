@@ -46,21 +46,24 @@ netlist** — which voids the design identity that `G0_signoff.txt` signed on
 
 | # | Package | Rough effort | Risk |
 |---|---|---|---|
-| 1 | MMU: Sv39 walker, `satp`, `sfence.vma`, TLB (or walker with cache) | 6–10 weeks + verification | Medium — well-understood, but invasive to the pipeline |
-| 2 | S-mode completion: U-mode with an `sstatus.SPP` return, delegation programming, S interrupts, CSR privilege gate | 4–6 weeks | Low–medium; `sret` is already wired |
-| 3 | Timer + interrupt controller compliance (CLINT or Sstc; PLIC/APLIC per spec) | 2–4 weeks | Low |
-| 4 | UART register map or kernel driver | 1–2 weeks | Low |
-| 5 | DRAM controller + PHY + pads on GF180MCU | 12–20 weeks | **High** — no PDK PHY; custom PHY at 180 nm is the schedule risk |
-| 6 | Boot path, OpenSBI port, device tree, kernel config, rootfs | 4–8 weeks | Medium |
+| 1 | MMU: Sv39 walker, `satp`, `sfence.vma`, TLB (or walker with cache) | 21.7–30.3 weeks + verification | Medium — well-understood, but invasive to the pipeline |
+| 2 | S-mode completion: U-mode with an `sstatus.SPP` return, delegation programming, S interrupts, CSR privilege gate | 6.5–11 weeks | Low–medium; `sret` is already wired |
+| 3 | Timer + interrupt controller compliance (CLINT or Sstc; PLIC/APLIC per spec) | 8.7–13 weeks | Low |
+| 4 | UART register map or kernel driver | 4.3 weeks | Low |
+| 5 | DRAM controller + PHY + pads on GF180MCU | 26–43 weeks | **High** — no PDK PHY; custom PHY at 180 nm is the schedule risk |
+| 6 | Boot path, OpenSBI port, device tree, kernel config, rootfs | 17.3–26 weeks | Medium |
 | 7 | Integration, Linux-boot simulation, silicon bring-up plan | 6–10 weeks | Medium |
 | 8 | `fence`/`fence.i` decode and I-cache maintenance | 1 week | Low |
 | 9 | PMP: `pmpcfg`/`pmpaddr`, S/U checks | 2–3 weeks | Low |
 | 10 | `mcounteren`/`scounteren`, `sstatus` `SUM`/`MXR`/`UXL` | 1–2 weeks | Low |
 | 11 | `stimecmph` and the Sstc timer contract (or CLINT) | 1 week | Low |
 
-Adding packages 8–11 costs 1–2 person-months (5–7 weeks), so the total
-stays a **6–9 month program with a small team**, before re-freeze, DFT
-rerun and a new shuttle slot. It is not a patch to the current submission.
+Adding packages 8–11 costs 1.2–1.6 person-months (5–7 weeks), so the total
+is now **4.4–8.4 months** with a small team, before re-freeze, DFT rerun
+and a new shuttle slot. That is the redesign only: Phase 0, verification
+and the backend sit outside it. With those and the shuttle wait, the plan's
+total is **13–19 months** at 4 engineers. It is not a patch to the current
+submission.
 
 ## 4. Impact on the gates and the schedule
 
@@ -74,9 +77,10 @@ rerun and a new shuttle slot. It is not a patch to the current submission.
 - **G2:** LVS must be repeated on the new layout; the recorded prior 772/770
   residual remains open regardless.
 - **Schedule:** the manufacturing documents target final GDS Q4 2026 – Q1 2027
-  on the next GF180MCU shuttle. A 6–9 month redesign misses that window and
-  needs a later shuttle slot. The wafer.space package is already VOID, so no
-  submission is lost by waiting — but the foundry enquiry answer may expire.
+  on the next GF180MCU shuttle. A 4.4–8.4-month redesign misses that
+  window and needs a later shuttle slot. The wafer.space package is already
+  VOID, so no submission is lost by waiting — but the foundry enquiry answer
+  may expire.
 
 ## 5. Options
 
