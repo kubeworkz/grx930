@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-The NPU has undergone six major optimizations since the initial 4×4 INT8-only design. The result is an 8×8 systolic array supporting INT4/INT8/INT16/FP16/BF16, with a 4-entry command queue, cross-GEMM prefetch, and a proven deadlock fix. On the Artix-7 200T (xc7a200tfbg484-1), the design runs at **513.8 MHz** with **65.8 TOPS** throughput.
+The NPU has undergone six major optimizations since the initial 4×4 INT8-only design. The result is an 8×8 systolic array supporting INT4/INT8/INT16/FP16/BF16, with a 4-entry command queue, cross-GEMM prefetch, and a proven deadlock fix. On the Artix-7 200T (`xc7a200t-1` die; the board's part is `xc7a200tsbg484-1`), the design runs at **513.8 MHz** with **65.8 TOPS** throughput.
 
 | Metric | Before | After | Improvement |
 |--------|--------|-------|-------------|
@@ -320,7 +320,7 @@ assign o_c_rdata = c_mem[i_c_raddr];  // combinational read (OPREG disabled)
 
 ## 6. Artix-7 200T Synthesis Results
 
-**Part:** xc7a200tfbg484-1 (Nexys Video class)  
+**Part:** `xc7a200t-1` die (Nexys Video board part `xc7a200tsbg484-1`)  
 **Tool:** Vivado 2026.1  
 **Clock:** 100 MHz (board oscillator)
 
