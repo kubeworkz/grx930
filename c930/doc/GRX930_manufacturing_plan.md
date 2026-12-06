@@ -89,6 +89,11 @@ The FPGA design uses 120,013 LUT4s (116,316 as logic, 3,697 as memory) and 59,85
 | **Turnaround** | 14–16 weeks |
 | **Die area** | ~18–22 mm² for GRX930 |
 
+**Not fundable as priced.** The row above prices the **≤16 mm²** ChipIgnite
+tier, while the die-area row estimates **~18–22 mm²** for this design: the
+estimate is larger than the tier it is costed against, so Option A needs a
+smaller die or a different slot before that shuttle figure can be relied on.
+
 **Pros:**
 - **Zero license cost** — Yosys, OpenROAD, Magic, KLayout are all Apache/MIT licensed
 - **Community support** — 200+ tapeouts via Efabless, active Slack community
