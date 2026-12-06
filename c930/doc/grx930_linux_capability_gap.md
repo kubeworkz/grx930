@@ -42,6 +42,10 @@ netlist** — which voids the design identity that `G0_signoff.txt` signed on
 | Atomics | A extension present (AMO/LR/SC) | ✅ Already sufficient. |
 | ISA | RV64IMAC, no F/D | ✅ Workable with a soft-float userland; full distros want F/D. |
 
+Where the eight follow-ons (networking, storage, SMP, GPU, framebuffer, F/D,
+distro userland, performance targets) currently stand:
+`grx930_linux_followon_status.md`.
+
 ## 3. Work packages
 
 Week figures convert at 4.33 weeks per person-month.
