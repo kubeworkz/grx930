@@ -335,6 +335,15 @@ automation:
 bash c930/synth_xilinx/check_mac_pinning.sh
 ```
 
+It also runs without being remembered: `make -C c930 check-mac-pinning` invokes
+it by hand, and `run_full_wsl_retry.sh` runs it as a **pre-flight on every
+tick**, ahead of the "already complete" early exit, so `retry.log` always
+records the verdict rather than only the ticks that reach a launch. A failure
+logs `PRE-FLIGHT FAILED` and exits non-zero instead of building from a stale
+worktree or a hard-coded MAC. The pre-flight calls this checkout's copy with
+the worktree as its argument, because run from inside the worktree the guard
+would compare the tree with itself.
+
 ### Why the licence files disagree
 
 More than one copy of the licence exists on this machine and they name
