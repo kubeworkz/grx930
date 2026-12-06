@@ -10,8 +10,8 @@ figures stand as written. The path now in implementation is **GF180MCU on the
 wafer.space 1×1 slot**, a single-core test chip whose G0 identity was signed on
 2026-11-21; `asic_gf180mcu/wafer_space_status_onepager.md` carries its status
 and remaining work. SKY130 exists as a flow (`c930/asic`, LibreLane 3) with no
-submission, and N28 has no work in the tree. Nothing below is a quote for the
-GF180 path.
+submission, and N28 has no work in the tree. Nothing in sections 1–6 is a quote
+for the GF180 path; section 7 costs it.
 
 ## 1. Overview of Cost Phases
 
@@ -86,11 +86,43 @@ GF180 path.
 
 ## 6. Next Steps
 
-1. **Finalize the SKY130 RTL‑to‑ASIC wrapper** (replace BRAM/DSP primitives, add pad ring). Estimated 2 weeks of engineering effort.
-2. **Run the open‑source synthesis & P&R flow** to generate the GDS for ChipIgnite submission.
-3. **Design the prototype test board** (package, UART, JTAG, power). Parallel with step 2.
-4. **Submit to ChipIgnite** and order the package & board.
-5. Once silicon is validated, **evaluate the TSMC N28 MPW** cost versus projected volume and decide on the production path.
+1. **Finish the GF180MCU test chip** — detailed routing to zero, then the precheck
+   items the onepager lists (pad-mask offset, grid snap); the part already
+   streams out from DEF + PDK. Status and remaining work:
+   `asic_gf180mcu/wafer_space_status_onepager.md`.
+2. **Resolve the slot** — the design is uploadable, but Run 3's full-size slots
+   are sold out and Run 4 is undated, so upload when a run opens, keeping the
+   chip-on-board option the layout already supports.
+3. **Bring up and validate first silicon** — probe, UART console, GEMM sweep,
+   with the results recorded; this is also what informs the vehicle decision.
+4. **Keep the quad-core vehicle as its own supplier decision** — wafer.space
+   cannot build it, so the foundry enquiry (GlobalFoundries or EUROPRACTICE)
+   stays open; its line is in §7.
+5. **Leave the SKY130 and N28 work as recorded option analysis** — the wrapper
+   work and its 2-week estimate, the ChipIgnite submission and the post-silicon
+   N28 MPW evaluation describe paths not currently taken. Their figures in §1–5
+   stand unchanged.
+
+---
+
+## 7. Current path — GF180MCU on the wafer.space 1×1 slot
+
+This is the cost line for the part in implementation (see the status block
+above). It is not taken from the tables in §1–3; every figure is quoted from
+`asic_gf180mcu/wafer_space_status_onepager.md`:
+
+| Item | Figure | As recorded there |
+|---|---|---|
+| 1×1 slot (1,000 dies) | **$8,000** | "Budget unchanged: $8,000 for the 1×1 slot" |
+| Chip-on-board | **$1,500** | Same line; the CoB markers are already instantiated in the layout |
+| Foundry-shuttle die area, when the quad-core needs one | **€913/mm²**, EUROPRACTICE's published GF180MCU rate — **≈€151k** at the ~165 mm² an off-chip-memory quad-core implies | "EUROPRACTICE's GF180MCU shuttle at a published €913/mm²" and "≈€151k at EUROPRACTICE's published €913/mm²" |
+
+Two limits belong with that line rather than in a footnote. The slot is **not
+currently purchasable** — Run 3's full-size slots are sold out and Run 4 has no
+published date — so $8,000 is the price of a slot, not of a date. And the
+€913/mm² figure is a foundry-shuttle rate for a much larger die: wafer.space's
+largest is this 1×1 slot (3.93 × 5.12 mm), which is why the quad-core vehicle is
+its own supplier decision.
 
 ---
 
