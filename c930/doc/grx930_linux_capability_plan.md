@@ -76,7 +76,7 @@ Week figures convert at 4.33 weeks per person-month.
 | 5 | CLINT/Sstc timer + PLIC (or APLIC compliance) | 2–3 | Low |
 | 6 | 16550-compatible UART register map | 1 | Low |
 | 7 | SDR SDRAM controller + custom pad ring/PHY | 6–10 | **High** |
-| 8 | Phase 0: Linux bring-up on the Nexys Video from its 512 MiB DDR3 at 800 MT/s | 4–6 | Medium — retires the software risk before silicon |
+| 8 | Phase 0: **RV32** boot-flow bring-up on the Nexys Video from its 512 MiB DDR3 at 800 MT/s | 4–6 | Medium — retires the RV32 boot-platform/DDR flow risk; not RV64 or Sv39 |
 | 9 | OpenSBI port, device tree, kernel config, initramfs | 4–6 | Medium |
 | 10 | Verification: MMU/S/U-mode unit + co-sim, Linux boot regression, existing suites | 6–10 | Medium |
 | 11 | Backend on the new die: synthesis, PnR, STA, DFT rerun, LVS, DRC | 8–12 | Medium |
@@ -94,9 +94,16 @@ and the exact B1–B7 exit criterion.
 
 At 4–5 engineers that is **7.7–14.8 months** (9.7–14.8 with 4,
 7.7–11.8 with 5), with the DRAM PHY and backend as the variance.
-The FPGA phase is what makes the estimate credible: it proves MMU,
-S-mode, SBI and the kernel port on real hardware with a known-good DDR3
-controller before any silicon is ordered.
+
+**Phase 0 is RV32, not RV64, on purpose.** Its B2 log line contains `rv32`.
+It transfers the boot-flow evidence only: the one-command cold-boot harness,
+UART load into DRAM, OpenSBI → kernel → initramfs → BusyBox handoff, DDR3/MIG
+setup/leveling, 64 MiB integrity test, repeatability and log retention. It does
+**not** prove RV64/Sv39, the 64-bit kernel or C930 PMP/U-mode. The RV64
+software baseline is a QEMU virt boot with the pinned OpenSBI/kernel/initramfs
+in Phase 1; the exact versions, command and pass condition are in
+`rv64_qemu_virt_baseline.md`. C930 RV64 co-sim is compared with that baseline,
+not with the RV32 Phase 0 log.
 
 ## 5. Area and die
 
@@ -166,7 +173,7 @@ which is a real option and needs a business decision, not an engineering one.
 | Scope creep to "full distro" | Doubles the program | The §1 definition is the contract |
 | Shuttle cadence | +3–6 months | Phase 0–3 run regardless of the slot |
 | Backend at 30–40 mm² on 5LM | Routing/STA pain | Floorplan early; the current 1×1 flow already proves the toolchain |
-| Linux bring-up on new silicon | Schedule slip after tapeout | FPGA bring-up in Phase 0; JTAG/UART debug path designed in |
+| Linux bring-up on new silicon | Schedule slip after tapeout | RV32 boot flow in Phase 0 plus an RV64 QEMU baseline in Phase 1; neither is a C930 RV64 boot. JTAG/UART debug path designed in |
 | DFT rerun on a bigger part | G1 delay | Same TestMAX method; size the entitlement for the larger chain count |
 
 ## 10. Decisions requested
@@ -175,7 +182,8 @@ which is a real option and needs a business decision, not an engineering one.
    UART console, no networking or storage) as the meaning of "Linux compatible".
 2. **Choose the vehicle:** a Linux-capable v2 alongside the current v1 test
    chip (recommended), or fold Linux into v1 and move the shuttle date.
-3. **Approve Phase 0 only** (FPGA Linux bring-up, 2–3 months, ~€40k–€80k) so
-   the software risk is retired before committing to silicon spend.
+3. **Approve Phase 0 only** (RV32 boot-flow proxy, 2–3 months, ~€40k–€80k) so
+   the boot-platform and DDR-flow risk is retired before committing to silicon
+   spend; it does not retire RV64/Sv39.
 4. **Name the owners:** CPU/MMU lead, DRAM/PHY lead, software/boot lead. All
    three are currently unassigned, as is the DFT lead G1 already needs.
