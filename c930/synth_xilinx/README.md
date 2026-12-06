@@ -339,10 +339,14 @@ It also runs without being remembered: `make -C c930 check-mac-pinning` invokes
 it by hand, and `run_full_wsl_retry.sh` runs it as a **pre-flight on every
 tick**, ahead of the "already complete" early exit, so `retry.log` always
 records the verdict rather than only the ticks that reach a launch. A failure
-logs `PRE-FLIGHT FAILED` and exits non-zero instead of building from a stale
-worktree or a hard-coded MAC. The pre-flight calls this checkout's copy with
-the worktree as its argument, because run from inside the worktree the guard
-would compare the tree with itself.
+stops **only a tick that would otherwise build**: there it logs `PRE-FLIGHT
+FAILED` and exits non-zero rather than build from a stale worktree or a
+hard-coded MAC. When the routed checkpoint is already present the drift is
+logged and the tick still exits 0 -- nothing those scripts describe can affect
+a finished bitstream, and a task that fails every five minutes for it is noise
+rather than a signal. The pre-flight calls this checkout's copy with the
+worktree as its argument, because run from inside the worktree the guard would
+compare the tree with itself.
 
 ### Why the licence files disagree
 

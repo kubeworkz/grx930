@@ -11,6 +11,8 @@
 #
 #   * exits immediately if the flow is already running (single instance)
 #   * exits immediately if the routed checkpoint already exists (done)
+#   * runs the MAC/deploy guard every tick, logging the verdict, but enforces
+#     it only on a tick that would otherwise launch the flow
 #   * heals eth0's MAC when a fresh VM boot races fix-wsl-mac.sh -- the
 #     node-locked license HOSTID depends on it, and a wrong MAC makes
 #     Vivado refuse to launch with a license error
@@ -50,19 +52,23 @@ trap 'rm -f "$STAMP"' EXIT
 echo "=== retry driver tick $(date) ===" >> "$LOG"
 
 # ---- pre-flight: MAC/deploy guard -------------------------------------------
-# A stale worktree or a hard-coded licensed MAC must stop the launch here
-# rather than wait for someone to remember the guard. It runs on every tick,
-# before the "already complete" early exit, so retry.log always records the
-# verdict instead of only the ticks that happen to reach the launch. Run the
+# A stale worktree or a hard-coded licensed MAC must stop a launch rather than
+# wait for someone to remember the guard, so run it on every tick, before the
+# "already complete" early exit, and record the verdict in retry.log each time.
+# It is only *enforced* at the launch below: with a routed checkpoint present
+# there is nothing to build, and failing the tick every five minutes for drift
+# that cannot affect the finished bitstream is noise, not a signal. Run the
 # checkout's copy: from inside this worktree the guard would compare the tree
 # with itself, and WSL's git cannot resolve this worktree's "C:/..." gitdir.
+PREFLIGHT_RC=0
 if [ -f "$CHECKOUT/synth_xilinx/check_mac_pinning.sh" ]; then
     echo "pre-flight: check_mac_pinning.sh" >> "$LOG"
-    if ! bash "$CHECKOUT/synth_xilinx/check_mac_pinning.sh" "$(dirname "$REPO")" >> "$LOG" 2>&1; then
-        echo "PRE-FLIGHT FAILED: MAC/deploy guard -- not launching the flow $(date)" >> "$LOG"
-        exit 1
+    if bash "$CHECKOUT/synth_xilinx/check_mac_pinning.sh" "$(dirname "$REPO")" >> "$LOG" 2>&1; then
+        echo "pre-flight passed" >> "$LOG"
+    else
+        PREFLIGHT_RC=1
+        echo "pre-flight FAILED (enforced only if this tick reaches a launch) $(date)" >> "$LOG"
     fi
-    echo "pre-flight passed" >> "$LOG"
 else
     echo "WARNING: no guard at $CHECKOUT/synth_xilinx -- pre-flight skipped" >> "$LOG"
 fi
@@ -114,6 +120,10 @@ if ! pgrep -f '^([^ ]*/)?bash [^ ]*/mac_watchdo[g]\.sh' >/dev/null 2>&1; then
 fi
 
 # ---- launch the flow --------------------------------------------------------
+if [ "$PREFLIGHT_RC" -ne 0 ]; then
+    echo "PRE-FLIGHT FAILED: MAC/deploy guard -- not launching the flow $(date)" >> "$LOG"
+    exit 1
+fi
 echo "launching flow $(date)" >> "$LOG"
 bash "$REPO/synth_xilinx/run_full_wsl.sh" >> "$LOG" 2>&1
 rc=$?
