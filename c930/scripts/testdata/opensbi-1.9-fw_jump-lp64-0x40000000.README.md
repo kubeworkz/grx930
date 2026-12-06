@@ -37,15 +37,16 @@ The resulting `fw_next_addr` reads `_jump_addr` from `.rodata`; that pointer is
 
 SHA-256: c9d4e6e9fee233175da25cfe2d2f4b9fbb4df1dd0d3440d8547fabf8bb6c6473
 
-## Running the real extraction test
+## Running the real handoff test
 
-The fixture is checked in, but the test does not depend on a local toolchain. Set
-an explicit RISC-V objdump to exercise the real extraction:
+The fixture is checked in, but the real handoff test does not depend on a local
+toolchain. Set an explicit RISC-V objdump to exercise the real extraction:
 
 ```sh
 P2_REAL_OBJDUMP=/path/to/riscv64-unknown-elf-objdump \
-  c930/scripts/test_p2_rtl_linux.sh
+  c930/scripts/test_p2_opensbi_handoff.sh
 ```
 
-Without `P2_REAL_OBJDUMP`, the real-OpenSBI test prints a skip message and the
-gate remains green for the synthetic cases.
+Without `P2_REAL_OBJDUMP`, it checks the fixture SHA-256 and skips extraction.
+The synthetic execution test remains `test_p2_rtl_linux.sh`; it does not use this
+fixture.

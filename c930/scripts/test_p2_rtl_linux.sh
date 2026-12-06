@@ -9,9 +9,6 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BUILD=$SCRIPT_DIR/build_p2_opensbi.sh
 LINK=$SCRIPT_DIR/link_p2_rtl_linux.sh
 RUN=$SCRIPT_DIR/run_p2_rtl_linux.sh
-REAL_ELF=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.elf
-REAL_README=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.README.md
-REAL_OBJDUMP=${P2_REAL_OBJDUMP:-}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/p2-wrapper-test.XXXXXX") || exit 2
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
@@ -171,7 +168,6 @@ EOF
 chmod +x "$TMP/cc" "$TMP/make" "$TMP/objcopy" "$TMP/objdump" "$TMP/qemu"
 
 failures=0
-real_ran=0
 
 run_unset() {
   name=$1
@@ -386,52 +382,10 @@ if ! grep -q -- "P2_EXEC_BASE=0x40000000" "$TMP/qemu.args"; then
   failures=$((failures + 1))
 fi
 
-if [ ! -r "$REAL_ELF" ]; then
-  echo "FAIL: real-opensbi: missing checked-in fixture: $REAL_ELF" >&2
-  failures=$((failures + 1))
-elif [ ! -r "$REAL_README" ]; then
-  echo "FAIL: real-opensbi: missing provenance README: $REAL_README" >&2
-  failures=$((failures + 1))
-elif ! command -v sha256sum >/dev/null 2>&1; then
-  echo "FAIL: real-opensbi: sha256sum is required to check the fixture" >&2
-  failures=$((failures + 1))
-else
-  expected_sha=$(sed -n 's/^SHA-256:.*/&/p' "$REAL_README" | sed -n 's/^SHA-256:[[:space:]]*\([0-9a-fA-F]\{64\}\)$/\1/p' | head -1)
-  actual_sha=$(sha256sum "$REAL_ELF" | cut -d' ' -f1)
-  if [ -z "$expected_sha" ]; then
-    echo "FAIL: real-opensbi: README has no SHA-256" >&2
-    failures=$((failures + 1))
-  elif [ "$actual_sha" != "$expected_sha" ]; then
-    echo "FAIL: real-opensbi: fixture SHA-256 $actual_sha does not match README $expected_sha" >&2
-    failures=$((failures + 1))
-  elif [ -z "$REAL_OBJDUMP" ]; then
-    echo "SKIP: real-opensbi: set P2_REAL_OBJDUMP to a riscv64 objdump" >&2
-  elif [ ! -x "$REAL_OBJDUMP" ]; then
-    echo "FAIL: real-opensbi: P2_REAL_OBJDUMP is not executable: $REAL_OBJDUMP" >&2
-    failures=$((failures + 1))
-  else
-    real_ran=1
-    run_set run-real "$RUN" "P2 RUN STATUS: 0" 0 0x40000000 \
-      "$REAL_ELF" "$REAL_ELF" "$REAL_OBJDUMP"
-    if ! grep -q -- "P2_OPENSBI_JUMP=0x40000000" "$TMP/qemu.args"; then
-      echo "FAIL: real-opensbi: extractor missed the real fw_next_addr" >&2
-      failures=$((failures + 1))
-    fi
-    if ! grep -q -- "P2_EXEC_BASE=0x40000000" "$TMP/qemu.args"; then
-      echo "FAIL: real-opensbi: execution did not reach the real jump address" >&2
-      failures=$((failures + 1))
-    fi
-  fi
-fi
-
 if [ "$failures" -ne 0 ]; then
   echo "$failures synthetic P2 self-test(s) failed" >&2
   exit 1
 fi
 
-if [ "$real_ran" -eq 1 ]; then
-  echo "6/6 synthetic P2 self-tests passed"
-else
-  echo "5/5 synthetic P2 self-tests passed; real OpenSBI skipped"
-fi
+echo "5/5 synthetic P2 self-tests passed"
 exit 0
