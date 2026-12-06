@@ -170,11 +170,15 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 
 ### 3.1 SkyWater SKY130 (Efabless ChipIgnite Shuttle)
 
-**Decision taken in September 2026: ChipIgnite $10K tier (≤16 mm²)** — on this
-section's 12.1 mm² figure the design exceeds the free OpenMPW tier (10 mm²) and
-fits the $10K tier; the header and §1.3 estimate ~18–22 mm², which would not, and
-that conflict is unresolved. Either way the path is superseded as the plan of
-record by the GF180MCU vehicle in the status block above.
+**Decision taken in September 2026: ChipIgnite $10K tier (≤16 mm²)** — at the time
+it rested on a 12.1 mm² area estimate. The synthesis stat shows the design cannot
+be that small: its **flops alone occupy 8.0 mm²** (392,607 flops,
+`c930/asic/build/sky130_mapped1/stat.rpt`; `mapped2` reports the same), with
+**2.28 M combinational cells** on top that the stat never mapped and **96 SRAM
+macros (128 KB total)** whose area it never counted. So the area is a **≥8.0 mm²
+logic floor**, and any die built around it is over the 16 mm² tier limit — the
+header's ~18–22 mm² is the better-founded band. Either way the path is superseded
+as the plan of record by the GF180MCU vehicle in the status block above.
 
 | Item | Cost | Notes |
 |------|------|-------|
@@ -187,14 +191,16 @@ record by the GF180MCU vehicle in the status block above.
 | Characterization | $2,000–$5,000 | Basic I/O timing, power measurement |
 | **Total (first silicon)** | **$13,500–$20,000** | |
 
-**Area breakdown:**
-| Component | Area |
-|-----------|------|
-| Logic (1.6M gates) | 4.9 mm² |
-| SRAM macros (1.8M bits) | 7.2 mm² |
-| **Total** | **12.1 mm²** |
-| ChipIgnite limit | 16 mm² |
-| **Headroom** | **3.9 mm² (24%)** |
+**Area, as measured** (`c930/asic/build/sky130_mapped1/stat.rpt`):
+
+| Component | Area | Basis |
+|-----------|------|-------|
+| Flops (392,607) | 8.0 mm² | measured — 296,178 `dfxtp_2` + 64,290 `dfrtp_2` + 101 `dfstp_2` |
+| Combinational cells (2.28 M) | not measured | stat reports "Area for cell type … is unknown"; the gates were never mapped |
+| SRAM macros (96, 128 KB total) | not measured | 64×`sky130_sram_1kbyte` + 32×`sky130_sram_2kbyte`; area absent from the stat |
+| **Logic floor** | **≥8.0 mm²** | flops alone, before one combinational gate or macro |
+| ChipIgnite limit | 16 mm² | die area |
+| **Die vs limit** | **over 16 mm²** | a die must also hold the 2.28 M combinational cells, the macros and a pad ring |
 
 ### 3.2 TSMC N28 (MPW Shuttle)
 
