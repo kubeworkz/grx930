@@ -5,6 +5,15 @@
 **Target Package:** QFN-64 (SKY130 die on PCB interposer)
 **Estimated Board Size:** 4" × 4" (100mm × 100mm)
 
+**Status of this document (2026-12-06):** this is the September 2026 board design
+for a **packaged SKY130 die in a QFN-64 socket**. The vehicle now in
+implementation is the **GF180MCU single-core test chip on the wafer.space 1×1
+slot**, which is not packaged in QFN-64 — it goes to the shuttle as a bare die
+with a chip-on-board option — so the schematic and BOM below describe a board
+this program does not use. See
+`../asic_gf180mcu/wafer_space_status_onepager.md` for what is actually being
+built. Nothing below is changed from the September version.
+
 ---
 
 ## 1. Board Overview

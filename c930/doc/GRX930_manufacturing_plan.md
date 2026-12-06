@@ -81,7 +81,7 @@ much smaller part: its die is the wafer.space 1×1 slot recorded in
 
 ## 2. Foundry Selection
 
-### 2.1 Option A: SkyWater SKY130 (Recommended for First Silicon)
+### 2.1 Option A: SkyWater SKY130 (the September first-silicon recommendation)
 
 | Parameter | Value |
 |-----------|-------|
@@ -399,7 +399,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 
 ## 7. Tapeout Timeline
 
-### 7.1 SkyWater SKY130 (First Silicon)
+### 7.1 SkyWater SKY130 (the September first-silicon timeline)
 
 ```
 Week 0:  RTL freeze (CURRENT — design is frozen)

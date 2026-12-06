@@ -291,7 +291,7 @@ For v2, a second DDR3 chip (or wider bus) would double bandwidth:
 - [x] 8×8 systolic array
 - [x] 4-entry NPU command queue
 - [x] MIG DDR3 controller
-- [x] Arty A7-100T board bring-up firmware
+- [x] Nexys Video (`xc7a200tsbg484-1`) board bring-up firmware
 - [x] ECP5 and Artix-7 synthesis flows
 
 ### Phase 2: Dual-core + 2-NPU groundwork (done)
