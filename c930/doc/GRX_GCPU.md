@@ -1,7 +1,3 @@
-# GRX GCPU: coherent CPU/GPU system notes
-
-**Status:** advisory notes. Not a design, a plan of record or a gate record; none of it is implemented.
-
 ### 1. Shared physical memory and single address space
 
 **Memory controller**

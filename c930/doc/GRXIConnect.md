@@ -1,7 +1,3 @@
-# GRXIConnect: NVLink-style CPU/GPU interconnect notes
-
-**Status:** research notes. Not a design, a plan of record or a gate record; none of it is implemented.
-
 ## Introduction
 
 NVLink is a high-bandwidth, low-latency, cache-coherent interconnect developed by NVIDIA for GPU-to-GPU and GPU-to-CPU communication. It provides point-to-point serial links with memory semantics, enabling efficient sharing of memory and execution of atomics across devices. Replicating such capabilities on a custom RISC‑V64 CPU and a custom GPU requires defining a coherent set of parameters at multiple layers—physical, link, transaction, and system architecture. This answer outlines the essential parameters that must be established on both chips, followed by novel PhD‑level research directions that go beyond current implementations.
