@@ -270,20 +270,51 @@ and are now baked into the machine:
 
 ### Deploying the licence/MAC scripts
 
-The scheduled task `\grx930_build_retry` runs `retry_task.cmd` from the
-**`grx930-build` work copy**, not from this checkout, so a fix committed here
-changes nothing until it is copied there -- a stale copy in that tree is what
-kept healing `eth0` to the August hostid after the constant had been fixed
-here. Two commands cover it:
+The scheduled task `\grx930_build_retry` runs `retry_task.cmd` from
+**`C:\Users\kubew\grx930-build`**, which is a *linked git worktree* of this
+repository (`.git` there is a file pointing at `.git/worktrees/grx930-build`),
+checked out on branch `l2-bram`. A fix committed here therefore changes
+nothing there -- a stale tree there is what kept healing `eth0` to the August
+hostid after the constant had been fixed here.
+
+Because it is a worktree, the sync is git rather than `cp`:
 
 ```
-bash c930/synth_xilinx/sync_deployed.sh --check   # report drift, change nothing
-bash c930/synth_xilinx/sync_deployed.sh           # copy drifted files, then verify
+bash c930/synth_xilinx/sync_deployed.sh --check   # git diff -- report drift, change nothing
+bash c930/synth_xilinx/sync_deployed.sh           # path-scoped git checkout into the worktree
 ```
+
+The checkout is scoped by **pathspec, not a file list**, at this checkout's
+HEAD, so it cannot deliver an uncommitted file and a newly added script is
+picked up without editing the tool. A sync moves exactly the files matching,
+in `c930/synth_xilinx`:
+
+- `*mac*.sh` -- `heal_mac.sh`, `mac_watchdog.sh`, `mac_from_license.sh`,
+  `fix-wsl-mac.sh`, `check_mac_pinning.sh`
+- `*retry*` -- `run_full_wsl_retry.sh`
+- `*.cmd` -- `retry_task.cmd`
+
+Seven files are in scope on this machine (six differ right now, `retry_task.cmd`
+having already been copied by hand). A sync also restores executable mode bits
+that a `cp` drops -- the hand copy left three of them `100644` against
+`100755` in the commit. It does **not** touch the `Makefile`, this
+README, the Tcl flows (`.tcl`), constraints (`.xdc`), `synth_xilinx.ys`,
+`tb_xsim.sv`, `sync_deployed.sh` itself, or `run_impl_wsl.sh` -- that last one
+only carries a corrected hostid in an error message, so it stays out of scope.
+That distinction matters because `l2-bram` trails this branch: the whole
+directory is ~35 files apart, the automation scripts are seven.
+
+It leaves those files **staged but uncommitted on `l2-bram`**, which is
+visible in that worktree's `git status`. To make it durable, cherry-pick the
+commits onto `l2-bram`, or fast-forward it: `l2-bram` currently has no commits
+of its own, so `git -C ../grx930-build merge --ff-only <branch>` applies
+cleanly -- but that moves the whole build tree to another branch's state, which
+is a decision about what the scheduled build runs, not a sync detail.
 
 `check_mac_pinning.sh` runs both guards -- no hard-coded licensed MAC, and no
-drift between the checkout and the deployed tree -- and is the one to run
-before trusting the automation:
+drift between the checkout and the worktree (delegated to
+`sync_deployed.sh --check`) -- and is the one to run before trusting the
+automation:
 
 ```
 bash c930/synth_xilinx/check_mac_pinning.sh
