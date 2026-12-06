@@ -23,7 +23,11 @@
 REPO=/mnt/c/Users/kubew/grx930-build/c930
 BUILD=$REPO/build/vivado
 LOG=$BUILD/retry.log
-MAC=00:15:5d:c5:ac:f9
+# Licensed MAC read from the licence file (mac_from_license.sh), so a licence
+# renewal does not leave this pinning a hostid Vivado no longer accepts.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ -r "$here/mac_from_license.sh" ] && . "$here/mac_from_license.sh"
+MAC=$(licensed_mac 2>/dev/null) || MAC=00:15:5d:56:1f:89
 FINAL_DCP=$BUILD/c930_artix7.runs/impl_1/c930_soc_top_routed.dcp
 STAMP=$BUILD/.retry_running
 
