@@ -46,6 +46,36 @@ if [ "$actual_sha" != "$expected_sha" ]; then
   exit 1
 fi
 
+read_sha() {
+  key=$1
+  sed -n "s/^$key SHA-256:.*/&/p" "$README" |
+    sed -n "s/^$key SHA-256:[[:space:]]*\([0-9a-fA-F]\{64\}\)$/\1/p" |
+    head -1
+}
+
+check_readme_sha() {
+  key=$1
+  path=$2
+  if [ ! -r "$path" ]; then
+    echo "P2 HANDOFF FAIL: missing $key fixture: $path" >&2
+    return 1
+  fi
+  expected=$(read_sha "$key")
+  actual=$(sha256sum "$path" | cut -d' ' -f1)
+  if [ -z "$expected" ]; then
+    echo "P2 HANDOFF FAIL: README has no $key SHA-256" >&2
+    return 1
+  fi
+  if [ "$actual" != "$expected" ]; then
+    echo "P2 HANDOFF FAIL: $key SHA-256 $actual does not match README $expected" >&2
+    return 1
+  fi
+}
+
+check_readme_sha BIN "$BIN" || exit 1
+check_readme_sha PAYLOAD "$PAYLOAD" || exit 1
+check_readme_sha PATCH "$PATCH" || exit 1
+
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/p2-opensbi-handoff.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 handoff_checked=0
@@ -73,26 +103,6 @@ if [ -n "$REAL_QEMU" ]; then
     echo "P2 HANDOFF FAIL: P2_REAL_QEMU is not runnable: $REAL_QEMU" >&2
     exit 1
   fi
-  for path in "$BIN" "$PAYLOAD" "$PATCH"; do
-    if [ ! -r "$path" ]; then
-      echo "P2 HANDOFF FAIL: missing QEMU fixture: $path" >&2
-      exit 1
-    fi
-  done
-
-  expected_bin_sha=$(sed -n 's/^BIN SHA-256:.*/&/p' "$README" |
-    sed -n 's/^BIN SHA-256:[[:space:]]*\([0-9a-fA-F]\{64\}\)$/\1/p' |
-    head -1)
-  actual_bin_sha=$(sha256sum "$BIN" | cut -d' ' -f1)
-  if [ -z "$expected_bin_sha" ]; then
-    echo "P2 HANDOFF FAIL: README has no BIN SHA-256" >&2
-    exit 1
-  fi
-  if [ "$actual_bin_sha" != "$expected_bin_sha" ]; then
-    echo "P2 HANDOFF FAIL: raw fixture SHA-256 $actual_bin_sha does not match README $expected_bin_sha" >&2
-    exit 1
-  fi
-
   timeout 120 "$REAL_QEMU" \
     -M virt -cpu rv64 -m 128M -smp 1 \
     -bios "$BIN" \
