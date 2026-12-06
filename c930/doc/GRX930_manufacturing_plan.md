@@ -8,7 +8,7 @@
 
 ## Executive Summary
 
-The GRX930 SoC has achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~121 MHz, 0 DRC errors) and passes 18/18 NPU GEMM sweeps across INT4/INT8/INT16/FP16/BF16. This document defines the path from validated RTL to fabricated silicon.
+The earlier FBG484 GRX930 build (`xc7a200tfbg484-1`) achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~121 MHz, 0 DRC errors); the latest SBG484 run closes `sys_clk` (WNS +7.787 ns) but has `core_clk` open (WNS −5.495 ns, 1,843 failing endpoints). It passes 18/18 NPU GEMM sweeps across INT4/INT8/INT16/FP16/BF16. This document defines the path from validated RTL to fabricated silicon.
 
 **Recommended path:** SkyWater SKY130 via Efabless ChipIgnite shuttle ($10K, ≤16 mm², 14-week turnaround) as a first-silicon validation vehicle, followed by TSMC N28 for production if the shuttle succeeds.
 
@@ -48,15 +48,15 @@ The GRX930 SoC has achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~12
 
 ### 1.3 Gate Count Derivation
 
-The FPGA design uses 125,735 LUT4s and 67,007 FFs on the xc7a200t. For ASIC estimation:
+The FPGA design uses 120,013 LUT4s (116,316 as logic, 3,697 as memory) and 59,852 FFs on the xc7a200tsbg484-1. For ASIC estimation:
 
 | FPGA Resource | Count | ASIC Equivalent | Est. Gates |
 |---------------|-------|-----------------|------------|
-| LUT4 (as logic) | 118,000 | 4:1 MUX + AND/OR | ~590K (5 per LUT4) |
-| LUT4 (as memory) | 7,735 | SRAM flip-flops | ~46K (6 per FF) |
-| Flip-flops | 67,007 | D flip-flop + mux | ~470K (7 per FF) |
+| LUT4 (as logic) | 116,316 | 4:1 MUX + AND/OR | ~580K (5 per LUT4) |
+| LUT4 (as memory) | 3,697 | SRAM flip-flops | ~22K (6 per FF) |
+| Flip-flops | 59,852 | D flip-flop + mux | ~419K (7 per FF) |
 | BRAM (36Kb) | 55 | SRAM macros | ~275K (5K per macro) |
-| DSP48 | 227 | Synthesized multiplier | ~136K (600 per DSP) |
+| DSP48 | 244 | Synthesized multiplier | ~146K (600 per DSP) |
 | **Total** | — | — | **~1.2–1.5M** |
 
 *Note: This is a rough estimate. Actual gate count requires ASIC synthesis with a target library (see §2.3).*
@@ -213,7 +213,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 | Xilinx Primitive | ASIC Replacement | Notes |
 |------------------|------------------|-------|
 | `BRAM36` (55 instances) | SRAM macros (OpenRAM) | 36Kb → 32KB byte-addressable SRAM |
-| `DSP48E1` (227 instances) | Synthesized multiplier | ~24×24 signed multiply |
+| `DSP48E1` (244 instances) | Synthesized multiplier | ~24×24 signed multiply |
 | `BUFG` | Clock tree buffer | CTS handles this automatically |
 | `LUT4/LUT6` | Standard cells (AND/OR/MUX) | Yosys handles this |
 | `FDRE/FDCE` | D flip-flops | Standard cell library |
@@ -324,7 +324,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 | **SS/0.72V/125°C + crosstalk** | With SI analysis | WNS ≥ 0 ns |
 
 **Clock targets:**
-- `core_clk`: 100 MHz (10 ns period) — conservative; design supports 121 MHz
+- `core_clk`: 100 MHz (10 ns period) for ASIC STA — the latest FPGA routed build closes `sys_clk` at ~121 MHz but `core_clk` at only 39.2 MHz (WNS −5.495 ns), so ASIC closure at 100 MHz is a goal, not a demonstrated rate
 - `i_clk`: 100 MHz input (if external oscillator)
 
 **Checklist:**
@@ -501,7 +501,7 @@ vvp build/asic/c930_soc.vvp
 |--------|-----------------|--------|----------|
 | **Process** | 28nm (Xilinx) | 130nm | 28nm |
 | **Die area** | N/A | ~20 mm² | ~4 mm² |
-| **Fmax** | 121 MHz | ~100 MHz | ~500+ MHz |
+| **Fmax** | `sys_clk` 121 MHz / `core_clk` 39.2 MHz | ~100 MHz | ~500+ MHz |
 | **Power** | ~5W (board) | ~200 mW | ~50 mW |
 | **First silicon cost** | $250 | $15K | $150K |
 | **Per-unit cost** | $250 | ~$50 | ~$15 |
