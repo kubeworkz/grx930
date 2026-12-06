@@ -22,6 +22,7 @@ from a boot log to a distro. This plan targets the smallest defensible claim:
 Explicitly **out** of this scope: networking, storage (eMMC/SD), SMP, GPU,
 framebuffer, distro userland, F/D floating point, and any performance target.
 Those are follow-ons, not part of "compatible".
+Where each one currently stands: `grx930_linux_followon_status.md`.
 
 ## 2. Why the memory decision drives everything
 
