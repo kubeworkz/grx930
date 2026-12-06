@@ -304,12 +304,27 @@ only carries a corrected hostid in an error message, so it stays out of scope.
 That distinction matters because `l2-bram` trails this branch: the whole
 directory is ~35 files apart, the automation scripts are seven.
 
-It leaves those files **staged but uncommitted on `l2-bram`**, which is
-visible in that worktree's `git status`. To make it durable, cherry-pick the
-commits onto `l2-bram`, or fast-forward it: `l2-bram` currently has no commits
-of its own, so `git -C ../grx930-build merge --ff-only <branch>` applies
-cleanly -- but that moves the whole build tree to another branch's state, which
-is a decision about what the scheduled build runs, not a sync detail.
+A sync leaves those files **staged but uncommitted** in the worktree, so a
+`git reset` there would throw them away. On this machine they were committed to
+`l2-bram` as `fc7407a`, which is what makes the scheduled task run content it
+cannot quietly lose.
+
+Joining the two branches is a **real merge, not a fast-forward**: `l2-bram` now
+carries `fc7407a` of its own, so `merge --ff-only` no longer applies. Nor do the
+MAC commits cherry-pick -- their README context is 505 commits newer than this
+tree, and the first one conflicts. What remains is:
+
+```
+git -C ../grx930-build merge <branch>
+```
+
+The merge base is `e669c27`, so that merge brings the same 965 files a
+fast-forward would have -- 711 of them design, RTL and flow outside this
+directory. That is a decision about what the scheduled build synthesises, not a
+sync detail. The scripts themselves merge without conflict: `l2-bram`'s copies
+of the eight files in `fc7407a` are now identical to the branch's, content and
+mode alike (`9f16498` aligned the last execute bit on `run_impl_wsl.sh`), so
+that merge is content-neutral for them.
 
 `check_mac_pinning.sh` runs both guards -- no hard-coded licensed MAC, and no
 drift between the checkout and the worktree (delegated to
