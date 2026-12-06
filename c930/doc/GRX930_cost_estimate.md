@@ -4,6 +4,15 @@
 
 ---
 
+**Status of this path (2026-12-06):** this estimate costs the September options
+— a SKY130 ChipIgnite shuttle and a TSMC N28 production path — and those
+figures stand as written. The path now in implementation is **GF180MCU on the
+wafer.space 1×1 slot**, a single-core test chip whose G0 identity was signed on
+2026-11-21; `asic_gf180mcu/wafer_space_status_onepager.md` carries its status
+and remaining work. SKY130 exists as a flow (`c930/asic`, LibreLane 3) with no
+submission, and N28 has no work in the tree. Nothing below is a quote for the
+GF180 path.
+
 ## 1. Overview of Cost Phases
 
 | Phase | Description | Typical Lead‑time | Approx. Cost (USD) |

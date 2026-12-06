@@ -4,6 +4,15 @@
 **Status:** Planning — RTL freeze achieved, FPGA validated on xc7a200t
 **Target:** First silicon via MPW shuttle, with production path defined
 
+**Status of this path (2026-12-06):** the first-silicon vehicle now in
+implementation is **GF180MCU on the wafer.space 1×1 slot** — a single-core test
+chip, and the identity that `build/production/manifests/G0_signoff.txt` signed
+on 2026-11-21. Its status and remaining work are in
+`asic_gf180mcu/wafer_space_status_onepager.md`. SKY130 exists as a flow
+(`c930/asic`, LibreLane 3) with no submission, and TSMC N28 has no work in the
+tree. The SKY130 and N28 options below are the September 2026 analysis, kept as
+written; none of their figures is a quote for the GF180 path.
+
 ---
 
 ## Executive Summary
