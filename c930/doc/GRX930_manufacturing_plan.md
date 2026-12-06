@@ -70,6 +70,13 @@ The FPGA design uses 120,013 LUT4s (116,316 as logic, 3,697 as memory) and 59,85
 
 *Note: This is a rough estimate. Actual gate count requires ASIC synthesis with a target library (see §2.3).*
 
+**Which part these numbers describe.** The gate-count table above, and the
+die-area figures in the header, belong to the **four-core SoC** (4× RV64IMAC,
+2× 8×8 NPU, 64 KB shared L2) that this plan was written around — not to the
+single-core GF180MCU test chip named in the status block. The test chip is a
+much smaller part: its die is the wafer.space 1×1 slot recorded in
+`asic_gf180mcu/wafer_space_status_onepager.md`.
+
 ---
 
 ## 2. Foundry Selection
