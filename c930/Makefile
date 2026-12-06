@@ -15,6 +15,7 @@
 #   make wave       simulate the SoC and print the waveform location
 #   make synth      ECP5 synthesis resource/latch report (oss-cad-suite; real design)
 #   make synth-fit   ECP5 synthesis + P&R Fmax (cache-shrunk fit test)
+#   make check-mac-pinning  no hard-coded licensed MAC; grx930-build in sync
 #   make clean      remove build artifacts and the VCD dump
 #
 #   Add PTM_C=1 to build with PTM-C in place of the systolic array (see below).
@@ -100,7 +101,7 @@ OUT_NPU    := $(BUILD_DIR)/tb_c930_npu.vvp
 OUT_SOC    := $(BUILD_DIR)/tb_c930_soc.vvp
 OUT_SOC_FULL := $(BUILD_DIR)/tb_c930_soc_full.vvp
 
-.PHONY: all sw soc soc_full npu npu_float npu_feed ptm_c_lockstep refused_dispatch hazard uart_baud synth synth-fit wave clean bringup tile_test driver_test
+.PHONY: all sw soc soc_full npu npu_float npu_feed ptm_c_lockstep refused_dispatch hazard uart_baud synth synth-fit wave clean bringup tile_test driver_test check-mac-pinning
 
 all: sw soc
 
@@ -355,7 +356,16 @@ wave: soc
 	@echo "Waveform written to $(BUILD_DIR)/tb_c930_soc.vcd (open with GTKWave)"
 
 # ---------------------------------------------------------------------------
-# Vivado synthesis + implementation (Xilinx Artix-7 / Arty A7-200T)
+# Licence/MAC guard
+# ---------------------------------------------------------------------------
+# Fails if a synth_xilinx script hard-codes a licensed MAC again, or if the
+# grx930-build worktree the scheduled Vivado task builds from has drifted from
+# this checkout. run_full_wsl_retry.sh runs the same guard as its pre-flight.
+check-mac-pinning:
+	bash synth_xilinx/check_mac_pinning.sh
+
+# ---------------------------------------------------------------------------
+# Vivado synthesis + implementation (Xilinx Artix-7 / Nexys Video)
 # ---------------------------------------------------------------------------
 vivado_synth:
 	@mkdir -p build/vivado
@@ -943,6 +953,23 @@ shim_test:
 	  ./$(SHIM_DIR)/test_shim_pta"
 
 .PHONY: shim_test
+
+# The G3/G4 shared header and the tiling library's runtime limits, checked on
+# the host.  Both compile sources a driver vendors; neither needs Verilator.
+# The firmware itself is cross-built separately (sw/firmware).
+BULK_DIR := build/bulk
+
+bulk_test:
+	@wsl.exe -e bash -c "mkdir -p $(BULK_DIR) && \
+	  $(HOST_CC) -std=c99 -O1 -Wall -Wextra -Wpedantic -Werror -Isw/firmware \
+	    -o $(BULK_DIR)/test_grx_bulk sim/test_grx_bulk.c && \
+	  ./$(BULK_DIR)/test_grx_bulk && \
+	  $(HOST_CC) -std=c99 -O1 -Wall -Wextra -Isim -Isw \
+	    -o $(BULK_DIR)/npu_tile_limits_test \
+	    sw/npu_tile_limits_test.c sw/npu_tile.c sim/npu_dpi_shim.c && \
+	  ./$(BULK_DIR)/npu_tile_limits_test"
+
+.PHONY: bulk_test
 
 # ---------------------------------------------------------------------------
 # Gate C1(a)'s harness's own self-test (sim/pta_mnist.c), which needs no MNIST:

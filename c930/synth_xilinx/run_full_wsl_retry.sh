@@ -21,6 +21,9 @@
 # -----------------------------------------------------------------------------
 
 REPO=/mnt/c/Users/kubew/grx930-build/c930
+# The checkout: the guard and the deploy sync run from it, and this driver runs
+# in the worktree beside it.
+CHECKOUT=/mnt/c/Users/kubew/grx930/c930
 BUILD=$REPO/build/vivado
 LOG=$BUILD/retry.log
 # Licensed MAC read from the licence file (mac_from_license.sh), so a licence
@@ -45,6 +48,24 @@ echo $$ > "$STAMP"
 trap 'rm -f "$STAMP"' EXIT
 
 echo "=== retry driver tick $(date) ===" >> "$LOG"
+
+# ---- pre-flight: MAC/deploy guard -------------------------------------------
+# A stale worktree or a hard-coded licensed MAC must stop the launch here
+# rather than wait for someone to remember the guard. It runs on every tick,
+# before the "already complete" early exit, so retry.log always records the
+# verdict instead of only the ticks that happen to reach the launch. Run the
+# checkout's copy: from inside this worktree the guard would compare the tree
+# with itself, and WSL's git cannot resolve this worktree's "C:/..." gitdir.
+if [ -f "$CHECKOUT/synth_xilinx/check_mac_pinning.sh" ]; then
+    echo "pre-flight: check_mac_pinning.sh" >> "$LOG"
+    if ! bash "$CHECKOUT/synth_xilinx/check_mac_pinning.sh" "$(dirname "$REPO")" >> "$LOG" 2>&1; then
+        echo "PRE-FLIGHT FAILED: MAC/deploy guard -- not launching the flow $(date)" >> "$LOG"
+        exit 1
+    fi
+    echo "pre-flight passed" >> "$LOG"
+else
+    echo "WARNING: no guard at $CHECKOUT/synth_xilinx -- pre-flight skipped" >> "$LOG"
+fi
 
 # ---- OOM protection ----
 # Vivado TM peaks at ~7 GB RSS; protect this process and all children
