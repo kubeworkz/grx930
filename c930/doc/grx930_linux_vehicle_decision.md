@@ -5,7 +5,7 @@ a gate record. Modifies no G0/G1/G2 record and authorises no spend.
 
 ## 1. The challenge in one paragraph
 
-The plan as written commits €420k–€1.10M and 13–19 months to put Linux on a
+The plan as written commits €420k–€1.05M and 12–18 months to put Linux on a
 custom die. But the company's own foundry filing says the target volume is
 **"MPW Run — 1–2 designs per year", with Engineering Run and Volume Production
 left unticked and wafers-per-year `n/a`**, and the end user is **"Gridworkz and
@@ -96,8 +96,8 @@ Do not keep the plan as written, and do not drop the work. Re-sequence it behind
 two questions that cost nothing to answer:
 
 1. **Does any customer need Linux *on* the device, or a Linux *driver* for it?**
-   If the answer is "driver", cancel routes C/D and fund route A now (€60k–€105k,
-   8–12 weeks). That is the highest-value move available and it does not touch
+   If the answer is "driver", cancel routes C/D and fund route A now (€30k–€65k,
+   2–4 months). That is the highest-value move available and it does not touch
    the frozen netlist.
 2. **If on-chip Linux is real, is there a volume commitment above ~1,000 units?**
    If no, route B (FPGA board) *is* the product. If yes, route D returns — with
@@ -108,8 +108,8 @@ two questions that cost nothing to answer:
 | Step | Cost | Why |
 |---|---|---|
 | 0. Answer the two questions above | €0, 2–4 weeks | Decides everything downstream |
-| 1. Route A driver + Linux host integration | €60k–€105k | Ships value now; also the fallback if silicon slips |
-| 2. Phase 0 Linux bring-up on the Nexys Video | €40k–€80k | Retires the boot-platform, UART-load and DDR3 risk; not RV64 or Sv39 |
+| 1. Route A driver + Linux host integration | €30k–€65k | Ships value now; also the fallback if silicon slips |
+| 2. Phase 0 Linux bring-up on a board that fits | €190k–€380k | Retires MMU/S-mode/SBI risk for every route |
 | 3. v1 tapeout (already budgeted) | $8k + $1.5k | Proves the flow and the DFT path regardless |
 | 4. Route B productisation **or** route D silicon | decision-gated | Only after 1–3 produce evidence |
 
