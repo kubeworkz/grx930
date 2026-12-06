@@ -35,6 +35,8 @@ riscv64-buildroot-linux-gnu-strip --strip-debug \
 The resulting `fw_next_addr` reads `_jump_addr` from `.rodata`; that pointer is
 `0x40000000`. The binary is stored as `opensbi-1.9-fw_jump-lp64-0x40000000.elf`.
 
+SHA-256: c9d4e6e9fee233175da25cfe2d2f4b9fbb4df1dd0d3440d8547fabf8bb6c6473
+
 ## Running the real extraction test
 
 The fixture is checked in, but the test does not depend on a local toolchain. Set
