@@ -97,9 +97,13 @@ much smaller part: its die is the wafer.space 1×1 slot recorded in
 | **Die area** | ~18–22 mm² for GRX930 |
 
 **Not fundable as priced.** The row above prices the **≤16 mm²** ChipIgnite
-tier, while the die-area row estimates **~18–22 mm²** for this design: the
-estimate is larger than the tier it is costed against, so Option A needs a
-smaller die or a different slot before that shuttle figure can be relied on.
+tier. Synthesis puts the design's **flops alone at 8.0 mm²** (392,607 flops,
+`c930/asic/build/sky130_mapped1/stat.rpt`), with **2.28 M combinational cells**
+and **96 SRAM macros (128 KB total)** on top that the stat could not measure — a
+**≥8.0 mm² logic floor** before a pad ring, and so a die over 16 mm². The die-area
+row's **~18–22 mm²** points the same way; the floor is the measured half of that
+argument, so Option A needs a smaller die or a different slot before the shuttle
+figure can be relied on.
 
 **Pros:**
 - **Zero license cost** — Yosys, OpenROAD, Magic, KLayout are all Apache/MIT licensed
