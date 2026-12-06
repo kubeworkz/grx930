@@ -117,6 +117,15 @@ above). It is not taken from the tables in §1–3; every figure is quoted from
 | Chip-on-board | **$1,500** | Same line; the CoB markers are already instantiated in the layout |
 | Foundry-shuttle die area, when the quad-core needs one | **€913/mm²**, EUROPRACTICE's published GF180MCU rate — **≈€151k** at the ~165 mm² an off-chip-memory quad-core implies | "EUROPRACTICE's GF180MCU shuttle at a published €913/mm²" and "≈€151k at EUROPRACTICE's published €913/mm²" |
 
+**Why $8,000 and not $7,000.** Both are wafer.space 1×1 slot prices recorded in
+the tree: `AREA_ANALYSIS.md:53-54` and `asic_gf180mcu/README.md:208-209` list
+**$8,000 standard** and **$7,000 early bird** for the same slot, and
+`gf180mcu_area_budget_review.md:35` quotes the early-bird tier — "$7,000 (Run 3)"
+— because that is the window it was written in. The early-bird price belonged to
+the Run 3 purchase window, which has closed, so the current budget line and this
+table use the standard $8,000. The $7,000 stays correct as the dated record it
+is; it is not a competing quote for the same slot.
+
 Two limits belong with that line rather than in a footnote. The slot is **not
 currently purchasable** — Run 3's full-size slots are sold out and Run 4 has no
 published date — so $8,000 is the price of a slot, not of a date. And the
