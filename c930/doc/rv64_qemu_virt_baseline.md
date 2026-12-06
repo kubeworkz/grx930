@@ -121,6 +121,8 @@ Expected:
 QEMU still exits 0 after the guest panic; the wrapper's status is the P1 run
 status, and it does not use `-no-shutdown` or a timeout status as the signal.
 
+The synthetic self-test is `scripts/test_run_p1_baseline.sh`.
+
 ## 4. What P3 compares
 
 P3 runs the same pinned kernel/initramfs under the C930 RV64 co-sim and compares
