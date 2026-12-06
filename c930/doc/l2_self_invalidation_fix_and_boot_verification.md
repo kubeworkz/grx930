@@ -154,7 +154,7 @@ With the L2 fix, the DDR trace shows the expected pattern:
 ## 5. Remaining Work
 
 1. **Multi-core coherency testing** — Run GEMM sweep on 4-core configuration
-2. **FPGA synthesis** — Vivado P&R on Arty A7-200T for timing closure
+2. **FPGA synthesis** — Vivado P&R on the Nexys Video for timing closure
 3. **Large-shape stress test** — K=64/128/256 multi-tile GEMM
 4. **ASIC synthesis** — Gate count and timing for 28nm tapeout
 
