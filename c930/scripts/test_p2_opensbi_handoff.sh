@@ -1,17 +1,24 @@
 #!/bin/sh
 # Real OpenSBI handoff test. This checks the checked-in fw_jump ELF and, when
 # P2_REAL_OBJDUMP is set, extracts its next-stage address with a real objdump.
-# When P2_REAL_QEMU is set, it boots that ELF and P2_REAL_PAYLOAD under real
-# QEMU. It never uses the fake QEMU from the synthetic execution test.
+# That extraction is the only 0x40000000 P2 handoff check here.
+#
+# The optional P2_REAL_QEMU path is a 0x80200000 RAM fallback, not a test of
+# the 0x40000000 P2 handoff. It boots the raw fw_jump.bin and the P2 payload
+# under real QEMU, patching the next-stage pointer to 0x80200000. It never uses
+# the fake QEMU from the synthetic execution test. QEMU rejects the PIE ELF at
+# its default 0x0 load address, and virt maps 0x40000000 as PCIe MMIO.
 
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ELF=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.elf
+BIN=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.bin
 README=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.README.md
+PAYLOAD=${P2_REAL_PAYLOAD:-$SCRIPT_DIR/testdata/p2_probe.bin}
+PATCH=${P2_REAL_PATCH:-$SCRIPT_DIR/testdata/jump_80200000.bin}
 OBJDUMP=${P2_REAL_OBJDUMP:-}
 REAL_QEMU=${P2_REAL_QEMU:-}
-REAL_PAYLOAD=${P2_REAL_PAYLOAD:-${P2_PAYLOAD:-}}
 
 if [ ! -r "$ELF" ]; then
   echo "P2 HANDOFF FAIL: missing checked-in fixture: $ELF" >&2
@@ -41,7 +48,8 @@ fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/p2-opensbi-handoff.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-worked=0
+handoff_checked=0
+qemu_fallback=0
 
 if [ -n "$OBJDUMP" ]; then
   if [ ! -x "$OBJDUMP" ]; then
@@ -57,7 +65,7 @@ if [ -n "$OBJDUMP" ]; then
     echo "P2 HANDOFF FAIL: OpenSBI jump $jump is not 0x40000000" >&2
     exit 1
   fi
-  worked=1
+  handoff_checked=1
 fi
 
 if [ -n "$REAL_QEMU" ]; then
@@ -65,15 +73,31 @@ if [ -n "$REAL_QEMU" ]; then
     echo "P2 HANDOFF FAIL: P2_REAL_QEMU is not runnable: $REAL_QEMU" >&2
     exit 1
   fi
-  if [ -z "$REAL_PAYLOAD" ] || [ ! -r "$REAL_PAYLOAD" ]; then
-    echo "P2 HANDOFF FAIL: set P2_REAL_PAYLOAD to the P2 payload" >&2
+  for path in "$BIN" "$PAYLOAD" "$PATCH"; do
+    if [ ! -r "$path" ]; then
+      echo "P2 HANDOFF FAIL: missing QEMU fixture: $path" >&2
+      exit 1
+    fi
+  done
+
+  expected_bin_sha=$(sed -n 's/^BIN SHA-256:.*/&/p' "$README" |
+    sed -n 's/^BIN SHA-256:[[:space:]]*\([0-9a-fA-F]\{64\}\)$/\1/p' |
+    head -1)
+  actual_bin_sha=$(sha256sum "$BIN" | cut -d' ' -f1)
+  if [ -z "$expected_bin_sha" ]; then
+    echo "P2 HANDOFF FAIL: README has no BIN SHA-256" >&2
     exit 1
   fi
+  if [ "$actual_bin_sha" != "$expected_bin_sha" ]; then
+    echo "P2 HANDOFF FAIL: raw fixture SHA-256 $actual_bin_sha does not match README $expected_bin_sha" >&2
+    exit 1
+  fi
+
   timeout 120 "$REAL_QEMU" \
     -M virt -cpu rv64 -m 128M -smp 1 \
-    -bios "$ELF" \
-    -device "loader,file=$REAL_PAYLOAD,addr=0x40000000,force-raw=on" \
-    -append "console=ttyS0,115200 earlycon=sbi" \
+    -bios "$BIN" \
+    -device "loader,file=$PATCH,addr=0x8002b020,force-raw=on" \
+    -device "loader,file=$PAYLOAD,addr=0x80200000,force-raw=on" \
     -nographic -no-reboot >"$TMP/qemu.log" 2>&1
   qemu_rc=$?
   if [ "$qemu_rc" -ne 0 ]; then
@@ -86,13 +110,18 @@ if [ -n "$REAL_QEMU" ]; then
     sed -n '1,120p' "$TMP/qemu.log" >&2
     exit 1
   fi
-  worked=1
+  qemu_fallback=1
 fi
 
-if [ "$worked" -eq 0 ]; then
+if [ "$handoff_checked" -eq 0 ] && [ "$qemu_fallback" -eq 0 ]; then
   echo "SKIP: P2 handoff: set P2_REAL_OBJDUMP and/or P2_REAL_QEMU" >&2
   exit 0
 fi
 
-echo "P2 OPENSBI HANDOFF OK"
+if [ "$handoff_checked" -eq 1 ]; then
+  echo "P2 OPENSBI HANDOFF OK: 0x40000000 (ELF extraction)"
+fi
+if [ "$qemu_fallback" -eq 1 ]; then
+  echo "P2 QEMU FALLBACK OK: 0x80200000 (not P2 0x40000000 handoff)"
+fi
 exit 0
