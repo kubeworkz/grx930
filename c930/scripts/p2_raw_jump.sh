@@ -4,10 +4,15 @@
 
 P2_JUMP_OFFSET=0x2b020
 P2_EXPECTED_JUMP="00 00 00 40 00 00 00 00"
+if command -v od >/dev/null 2>&1; then
+  P2_OD_AVAILABLE=1
+else
+  P2_OD_AVAILABLE=0
+fi
 
 check_raw_jump() {
   p2_jump_file=$1
-  if ! command -v od >/dev/null 2>&1; then
+  if [ "$P2_OD_AVAILABLE" -ne 1 ]; then
     echo "P2 HANDOFF FAIL: od is required to check the raw jump pointer" >&2
     return 1
   fi
