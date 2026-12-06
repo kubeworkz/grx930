@@ -66,6 +66,19 @@ fixture.
 The optional real QEMU path below is a separate `0x80200000` RAM fallback. It is
 not a test of the `0x40000000` P2 handoff and does not validate that jump.
 
+## Focused raw-jump guard test
+
+The handoff test calls the shared raw-jump guard on the committed fixture but
+does not run the mutated-copy negative case. That coverage is a separate test:
+
+```sh
+c930/scripts/test_p2_raw_jump_guard.sh
+```
+
+It copies the raw fixture, changes the byte at `0x2b020`, and requires the
+guard in `p2_raw_jump.sh` to reject it. This test is not part of the default
+handoff gate.
+
 ## Verified 0x80200000 QEMU fallback (not the P2 handoff)
 
 This path is a `0x80200000` RAM fallback, not a test of the `0x40000000` P2
