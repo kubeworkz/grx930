@@ -82,6 +82,19 @@ if [ -z "${P2_REAL_PATCH:-}" ]; then
   check_readme_sha PATCH "$DEFAULT_PATCH" || exit 1
 fi
 
+if ! command -v od >/dev/null 2>&1; then
+  echo "P2 HANDOFF FAIL: od is required to check the raw jump pointer" >&2
+  exit 1
+fi
+JUMP_OFFSET=0x2b020
+expected_jump="00 00 00 40 00 00 00 00"
+actual_jump=$(od -An -tx1 -v -j "$((JUMP_OFFSET))" -N 8 "$BIN" |
+  tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
+if [ "$actual_jump" != "$expected_jump" ]; then
+  echo "P2 HANDOFF FAIL: raw fixture at $JUMP_OFFSET is '$actual_jump', expected '$expected_jump' (0x40000000)" >&2
+  exit 1
+fi
+
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/p2-opensbi-handoff.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 handoff_checked=0
