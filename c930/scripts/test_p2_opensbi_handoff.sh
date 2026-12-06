@@ -82,46 +82,8 @@ if [ -z "${P2_REAL_PATCH:-}" ]; then
   check_readme_sha PATCH "$DEFAULT_PATCH" || exit 1
 fi
 
-JUMP_OFFSET=0x2b020
-expected_jump="00 00 00 40 00 00 00 00"
-
-check_raw_jump() {
-  file=$1
-  if ! command -v od >/dev/null 2>&1; then
-    echo "P2 HANDOFF FAIL: od is required to check the raw jump pointer" >&2
-    return 1
-  fi
-  if [ ! -r "$file" ]; then
-    echo "P2 HANDOFF FAIL: missing raw jump fixture: $file" >&2
-    return 1
-  fi
-  actual=$(od -An -tx1 -v -j "$((JUMP_OFFSET))" -N 8 "$file" |
-    tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
-  if [ "$actual" != "$expected_jump" ]; then
-    echo "P2 HANDOFF FAIL: raw fixture at $JUMP_OFFSET is '$actual', expected '$expected_jump' (0x40000000)" >&2
-    return 1
-  fi
-}
-
+. "$SCRIPT_DIR/p2_raw_jump.sh"
 check_raw_jump "$BIN" || exit 1
-
-NEG=$(mktemp -d "${TMPDIR:-/tmp}/p2-jump-negative.XXXXXX") || exit 1
-cp "$BIN" "$NEG/raw.bin" || { rm -rf "$NEG"; exit 1; }
-printf '\101' | dd of="$NEG/raw.bin" bs=1 seek="$((JUMP_OFFSET))" \
-  conv=notrunc 2>/dev/null || { rm -rf "$NEG"; exit 1; }
-if check_raw_jump "$NEG/raw.bin" 2>"$NEG/err"; then
-  echo "P2 HANDOFF FAIL: negative raw jump guard unexpectedly passed" >&2
-  rm -rf "$NEG"
-  exit 1
-fi
-if ! grep -q "raw fixture at 0x2b020" "$NEG/err"; then
-  echo "P2 HANDOFF FAIL: negative check did not hit the raw jump guard" >&2
-  sed -n '1,80p' "$NEG/err" >&2
-  rm -rf "$NEG"
-  exit 1
-fi
-rm -rf "$NEG"
-echo "P2 RAW JUMP GUARD NEGATIVE OK"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/p2-opensbi-handoff.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
