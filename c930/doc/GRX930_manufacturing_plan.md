@@ -19,7 +19,7 @@ written; none of their figures is a quote for the GF180 path.
 
 The earlier FBG484 GRX930 build (`xc7a200tfbg484-1`) achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~121 MHz, 0 DRC errors); the latest SBG484 run closes `sys_clk` (WNS +7.787 ns) but has `core_clk` open (WNS −5.495 ns, 1,843 failing endpoints). It passes 18/18 NPU GEMM sweeps across INT4/INT8/INT16/FP16/BF16. This document defines the path from validated RTL to fabricated silicon.
 
-**Recommended path:** SkyWater SKY130 via Efabless ChipIgnite shuttle ($10K, ≤16 mm², 14-week turnaround) as a first-silicon validation vehicle, followed by TSMC N28 for production if the shuttle succeeds.
+**Path recommended in September 2026:** SkyWater SKY130 via Efabless ChipIgnite shuttle ($10K, ≤16 mm², 14-week turnaround) as the first-silicon candidate at the time, followed by TSMC N28 for production if the shuttle succeeded. Superseded as the plan of record by the GF180MCU vehicle named in the status block above.
 
 **Estimated gate count:** ~1.2–1.5M NAND2-equivalent gates (derived from FPGA utilization)
 **Estimated die area (SKY130):** ~18–22 mm²
@@ -148,7 +148,7 @@ smaller die or a different slot before that shuttle figure can be relied on.
 ### 2.3 Recommended Path
 
 ```
-Phase 1: SkyWater SKY130 (first silicon)
+Phase 1: SkyWater SKY130 (the September first-silicon path)
   ├── RTL freeze (DONE)
   ├── ASIC synthesis (Yosys + sky130_std_cell)
   ├── Place & route (OpenROAD)
@@ -170,7 +170,11 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 
 ### 3.1 SkyWater SKY130 (Efabless ChipIgnite Shuttle)
 
-**Decision: ChipIgnite $10K tier (≤16 mm²)** — GRX930 is 12.1 mm², which exceeds the free OpenMPW tier (10 mm²) but fits comfortably in ChipIgnite's $10K tier.
+**Decision taken in September 2026: ChipIgnite $10K tier (≤16 mm²)** — on this
+section's 12.1 mm² figure the design exceeds the free OpenMPW tier (10 mm²) and
+fits the $10K tier; the header and §1.3 estimate ~18–22 mm², which would not, and
+that conflict is unresolved. Either way the path is superseded as the plan of
+record by the GF180MCU vehicle in the status block above.
 
 | Item | Cost | Notes |
 |------|------|-------|

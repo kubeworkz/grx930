@@ -281,7 +281,8 @@ latency by ~50%.
 
 For v2, a second DDR3 chip (or wider bus) would double bandwidth:
 - 32-bit DDR3: 3.2 GB/s peak → NPU compute-bound instead of DDR-bound
-- Board change required (Arty A7-100T has only one DDR3L chip)
+- Board change required (the Arty A7-100T of the time has only one DDR3L chip;
+  the board now is the Nexys Video, whose DDR3 is likewise a single device)
 
 ---
 
