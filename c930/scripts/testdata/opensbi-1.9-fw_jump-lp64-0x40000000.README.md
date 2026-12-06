@@ -50,3 +50,21 @@ P2_REAL_OBJDUMP=/path/to/riscv64-unknown-elf-objdump \
 Without `P2_REAL_OBJDUMP`, it checks the fixture SHA-256 and skips extraction.
 The synthetic execution test remains `test_p2_rtl_linux.sh`; it does not use this
 fixture.
+
+## Optional real QEMU execution
+
+Point the handoff test at a real QEMU and a P2 payload to boot this fixture
+instead of only extracting its jump address:
+
+```sh
+P2_REAL_QEMU=qemu-system-riscv64 \
+P2_REAL_PAYLOAD=/path/to/p2_mcounteren_probe.bin \
+P2_REAL_OBJDUMP=/path/to/riscv64-unknown-elf-objdump \
+  c930/scripts/test_p2_opensbi_handoff.sh
+```
+
+QEMU runs the checked-in `fw_jump` ELF as its firmware and loads the payload at
+`0x40000000`; the test requires `P2_PROBE_PASS` in the output. If
+`P2_REAL_QEMU` is unset, this execution is skipped. If `P2_REAL_OBJDUMP` is
+unset, the jump extraction is skipped but the optional QEMU execution can still
+run. Neither path uses the fake QEMU from the synthetic test.
