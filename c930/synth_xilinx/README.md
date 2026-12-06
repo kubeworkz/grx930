@@ -268,6 +268,27 @@ and are now baked into the machine:
    `~/vivado_work` (WSL ext4) and driven by `run_impl_native.sh`;
    `run_impl_wsl.sh` is the /mnt/c variant. `-jobs 2` keeps peak memory low.
 
+### Deploying the licence/MAC scripts
+
+The scheduled task `\grx930_build_retry` runs `retry_task.cmd` from the
+**`grx930-build` work copy**, not from this checkout, so a fix committed here
+changes nothing until it is copied there -- a stale copy in that tree is what
+kept healing `eth0` to the August hostid after the constant had been fixed
+here. Two commands cover it:
+
+```
+bash c930/synth_xilinx/sync_deployed.sh --check   # report drift, change nothing
+bash c930/synth_xilinx/sync_deployed.sh           # copy drifted files, then verify
+```
+
+`check_mac_pinning.sh` runs both guards -- no hard-coded licensed MAC, and no
+drift between the checkout and the deployed tree -- and is the one to run
+before trusting the automation:
+
+```
+bash c930/synth_xilinx/check_mac_pinning.sh
+```
+
 ### Why the licence files disagree
 
 More than one copy of the licence exists on this machine and they name
