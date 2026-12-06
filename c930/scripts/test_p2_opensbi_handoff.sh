@@ -15,8 +15,10 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ELF=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.elf
 BIN=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.bin
 README=$SCRIPT_DIR/testdata/opensbi-1.9-fw_jump-lp64-0x40000000.README.md
-PAYLOAD=${P2_REAL_PAYLOAD:-$SCRIPT_DIR/testdata/p2_probe.bin}
-PATCH=${P2_REAL_PATCH:-$SCRIPT_DIR/testdata/jump_80200000.bin}
+DEFAULT_PAYLOAD=$SCRIPT_DIR/testdata/p2_probe.bin
+DEFAULT_PATCH=$SCRIPT_DIR/testdata/jump_80200000.bin
+PAYLOAD=${P2_REAL_PAYLOAD:-$DEFAULT_PAYLOAD}
+PATCH=${P2_REAL_PATCH:-$DEFAULT_PATCH}
 OBJDUMP=${P2_REAL_OBJDUMP:-}
 REAL_QEMU=${P2_REAL_QEMU:-}
 
@@ -73,8 +75,12 @@ check_readme_sha() {
 }
 
 check_readme_sha BIN "$BIN" || exit 1
-check_readme_sha PAYLOAD "$PAYLOAD" || exit 1
-check_readme_sha PATCH "$PATCH" || exit 1
+if [ -z "${P2_REAL_PAYLOAD:-}" ]; then
+  check_readme_sha PAYLOAD "$DEFAULT_PAYLOAD" || exit 1
+fi
+if [ -z "${P2_REAL_PATCH:-}" ]; then
+  check_readme_sha PATCH "$DEFAULT_PATCH" || exit 1
+fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/p2-opensbi-handoff.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
@@ -103,6 +109,12 @@ if [ -n "$REAL_QEMU" ]; then
     echo "P2 HANDOFF FAIL: P2_REAL_QEMU is not runnable: $REAL_QEMU" >&2
     exit 1
   fi
+  for path in "$PAYLOAD" "$PATCH"; do
+    if [ ! -r "$path" ]; then
+      echo "P2 HANDOFF FAIL: missing QEMU fixture: $path" >&2
+      exit 1
+    fi
+  done
   timeout 120 "$REAL_QEMU" \
     -M virt -cpu rv64 -m 128M -smp 1 \
     -bios "$BIN" \
