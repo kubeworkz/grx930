@@ -4,6 +4,10 @@
 > Xilinx Artix-7 port (Arty A7-100T). Dedicated CARRY4 carry chains on
 > Artix-7 push Fmax from ~30 MHz (ECP5) to **44.6 MHz** (1.51× improvement).
 
+**Status:** FPGA validation is the current build. The first-silicon vehicle is the
+GF180MCU test chip in [`../asic_gf180mcu`](../asic_gf180mcu); SKY130 is the recorded
+September 2026 option, not the path being built.
+
 Zero-hardware FPGA feasibility flow for `c930_soc_top`, using the vendored
 **oss-cad-suite** under `c930/toolchain/` (portable; download the release and
 extract it there).
