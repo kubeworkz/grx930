@@ -371,9 +371,10 @@ registers and 4×512×16 sharer registers, written at dynamic per-element indice
 and those arrays are what make `Yosys.JsonHeader` expensive: the frontend demotes them to
 registers, and the step needs about 12 GB resident. A 13 GB box was killed there; on a 30 GB box
 it completes, and `make synth` runs on into ABC's technology mapping, where the hours go on a
-2.3 M-cell netlist and whose `amap` pass prints nothing until it finishes. Making the tag and
-sharer banks inferable as memories (per-way read ports inside the generate blocks) or moving
-them to macros with a one-cycle-earlier read is the next step.
+2.3 M-cell netlist. In the run observed so far, `amap` wrote nothing to the log after the netlist
+extraction that begins it, so a long silence there is not by itself evidence of a stall. Making
+the tag and sharer banks inferable as memories (per-way read ports inside the generate blocks)
+or moving them to macros with a one-cycle-earlier read is the next step.
 
 ## Git Workflow
 
