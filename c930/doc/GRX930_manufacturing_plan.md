@@ -564,7 +564,7 @@ vvp build/asic/c930_soc.vvp
 
 ---
 
-## Appendix A: ChipIgnite Submission Checklist
+## Appendix A: ChipIgnite Submission Checklist (September 2026, not current)
 
 - [ ] GDS file generated (Magic `gds write`)
 - [ ] Netlist in Verilog format (not BLIF)

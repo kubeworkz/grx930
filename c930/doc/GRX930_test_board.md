@@ -2,7 +2,7 @@
 
 **Version:** 1.0
 **Date:** September 17, 2026
-**Target Package:** QFN-64 (SKY130 die on PCB interposer)
+**Target Package:** QFN-64 (SKY130 die on PCB interposer, September 2026 board)
 **Estimated Board Size:** 4" × 4" (100mm × 100mm)
 
 **Status of this document (2026-12-06):** this is the September 2026 board design
@@ -18,7 +18,7 @@ built. Nothing below is changed from the September version.
 
 ## 1. Board Overview
 
-This test board provides the electrical environment to validate the GRX930 SoC on first silicon. It includes:
+This test board provides the electrical environment to validate the GRX930 SoC on that first silicon. It includes:
 
 - **QFN-64 socket** for the packaged GRX930 die
 - **USB-to-UART bridge** for serial console
