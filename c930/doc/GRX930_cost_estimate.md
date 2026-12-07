@@ -1,6 +1,6 @@
 # GRX930 Manufacturing Cost Estimate
 
-*Based on the detailed **GRX930 Manufacturing Plan** (see `GRX930_manufacturing_plan.md`).* This document provides a high‑level cost breakdown for each major manufacturing step, covering both the **first‑silicon SKY130 shuttle** and the **production‑grade TSMC N28 flow**.
+*Based on the detailed **GRX930 Manufacturing Plan** (see `GRX930_manufacturing_plan.md`).* This document provides a high‑level cost breakdown for each major manufacturing step, covering both the **first‑silicon SKY130 shuttle (the September 2026 option)** and the **production‑grade TSMC N28 flow**.
 
 ---
 
@@ -24,7 +24,7 @@ for the GF180 path; section 7 costs it.
 | **Shuttle Tape‑out (SKY130)** | GDS generation, submission to Efabless ChipIgnite MPW. | 1 day | **$10 k** (≤16 mm² tier) |
 | **Packaging & Test Board** | Custom QFN/BGA package, PCB with JTAG, UART, power rails. | 2‑3 weeks (parallel) | $500 – $2 k (package) + $1 k – $3 k (test board) |
 | **Silicon Validation** | Wafer sort, probe, bring‑up, functional NPU GEMM sweep. | 2‑3 weeks (after fab) | $2 k – $5 k (characterization) |
-| **Total First‑Silicon (SKY130)** |  | ~20 weeks | **$13.5 k – $20 k** |
+| **Total First‑Silicon (SKY130, September 2026 option)** |  | ~20 weeks | **$13.5 k – $20 k** |
 |---|---|---|---|
 | **Production Path (TSMC N28) – MPW** | Same flow as SKY130 but using commercial EDA and a larger MPW shuttle. | 20‑30 weeks | **$50 k – $150 k** (shuttle) |
 | **EDA License (TSMC)** | Synopsys Design Compiler / ICC2 (annual). | Ongoing | $100 k +/yr (cloud or on‑prem) |
