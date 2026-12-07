@@ -78,7 +78,7 @@ for the GF180 path; section 7 costs it.
 
 | Phase | Lead‑time | Up‑front Cost | Ongoing Cost (per‑die) |
 |------|-----------|----------------|------------------------|
-| **SKY130 First Silicon** | ~20 weeks | $13.5 k – $20 k | N/A (prototype) |
+| **SKY130 First Silicon (September 2026 option)** | ~20 weeks | $13.5 k – $20 k | N/A (prototype) |
 | **TSMC N28 MPW** | ~30 weeks | $50 k – $150 k + EDA license | $15 – $20 per part |
 | **TSMC N28 Production** | ~50 weeks total | $1 M mask set | $15 – $20 per part (volume) |
 
