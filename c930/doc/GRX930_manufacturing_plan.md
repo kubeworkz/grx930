@@ -149,7 +149,7 @@ figure can be relied on.
 
 **Best for:** Production volume, commercial product, high-performance requirements
 
-### 2.3 Recommended Path
+### 2.3 The September recommended path
 
 ```
 Phase 1: SkyWater SKY130 (the September first-silicon path)
@@ -172,7 +172,7 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 
 ## 3. Cost Model
 
-### 3.1 SkyWater SKY130 (Efabless ChipIgnite Shuttle)
+### 3.1 SkyWater SKY130 (the September ChipIgnite first-silicon option)
 
 **Decision taken in September 2026: ChipIgnite $10K tier (≤16 mm²)** — at the time
 it rested on a 12.1 mm² area estimate. The synthesis stat shows the design cannot
