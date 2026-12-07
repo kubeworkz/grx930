@@ -35,7 +35,7 @@ for the GF180 path; section 7 costs it.
 
 ---
 
-## 2. Detailed Cost Breakdown (SKY130 First Silicon)
+## 2. Detailed Cost Breakdown (SKY130 First Silicon, September 2026 option)
 
 | Item | Cost Range | Comments |
 |------|------------|----------|
