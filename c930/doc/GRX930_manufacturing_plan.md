@@ -258,18 +258,25 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 
 ### 4.2 Memory Macro Requirements
 
+The FPGA column is the build that closed timing; the ASIC column is what the SKY130
+netlist actually instantiates, per `c930/asic/build/sky130_mapped1/stat.rpt`. The
+earlier ~110 KB / 41-instance plan for this section was the FPGA-era memory budget
+and is not what was synthesised.
+
 | Macro | FPGA (BRAM) | ASIC (SRAM) | Size |
 |-------|-------------|-------------|------|
-| I-Cache × 4 | 4 × 36Kb BRAM | 4 × 4KB SRAM | 16 KB total |
-| D-Cache × 4 | 4 × 36Kb BRAM | 4 × 4KB SRAM | 16 KB total |
-| L2 Cache | 18 × 36Kb BRAM | 18 × 2KB SRAM | 36 KB total |
-| NPU Weight Buffer | 4 × 36Kb BRAM | 4 × 8KB SRAM | 32 KB total |
-| NPU Accumulator | 8 × 18Kb BRAM | 8 × 1KB SRAM | 8 KB total |
-| Boot ROM | 1 × 36Kb BRAM | 1 × 1KB SRAM | 1 KB |
-| UART FIFO | 2 × 18Kb BRAM | 2 × 512B SRAM | 1 KB total |
-| **Total SRAM** | — | — | **~110 KB** |
+| L1 lines (I and D) | 4 × 36Kb BRAM | 64 × `sky130_sram_1kbyte` (8 per line buffer) | 64 KB total |
+| L2 data planes | 18 × 36Kb BRAM | 32 × `sky130_sram_2kbyte` (2 per plane) | 64 KB total |
+| NPU Weight Buffer | 4 × 36Kb BRAM | not a macro in this netlist | 32 KB total |
+| NPU Accumulator | 8 × 18Kb BRAM | not a macro in this netlist | 8 KB total |
+| Boot ROM | 1 × 36Kb BRAM | ROM, not a macro | 1 KB |
+| UART FIFO | 2 × 18Kb BRAM | not a macro in this netlist | 1 KB total |
+| **Total SRAM macros** | — | **96 macros** | **128 KB — 21.31 mm² measured** |
 
-*OpenRAM can generate all these macros for SKY130. For TSMC N28, ARM Artisan or Synopsys DesignWare are standard choices.*
+The 96 macros are the memory the area figures carry: 21.31 mm² from their LEF
+sizes (§3.1), which is more than the whole 16 mm² tier. OpenRAM can generate the
+cache and plane macros for SKY130; for TSMC N28, ARM Artisan or Synopsys DesignWare
+are standard choices.
 
 ### 4.3 RTL Changes Required
 
@@ -306,7 +313,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 
 | Item | Plan |
 |------|------|
-| **SRAMs requiring BIST** | All 41 instances (see §4.2) |
+| **SRAMs requiring BIST** | All 96 macro instances (see §4.2) |
 | **Algorithm** | March C- (10n complexity) |
 | **Coverage** | Stuck-at, transition, coupling faults |
 | **BIST controller** | 1 controller, muxed across all SRAMs |
@@ -473,7 +480,7 @@ Week 47–50: Silicon validation
 | # | Risk | Impact | Likelihood | Mitigation |
 |---|------|--------|------------|------------|
 | 1 | ASIC synthesis reveals timing violation at 100 MHz | Blocks tapeout | Medium | SKY130 is 130nm — generous timing; close to 50 MHz if needed |
-| 2 | SRAM macros don't fit in available area | Die area blow-up | Low | OpenRAM generates flexible sizes; 110 KB is modest for 130nm |
+| 2 | SRAM macros don't fit in available area | Die area blow-up | Low | The macros are already measured at 21.31 mm² — the largest single term, more than the 16 mm² tier — so the mitigation is an RTL sizing change (fewer or smaller buffers), not a compiler option |
 | 3 | LVS errors from unmatched netlist | Delays tapeout | Medium | Run LVS early and often during physical design |
 | 4 | Power grid insufficient for NPU peak activity | IR drop violation | Medium | Over-design power grid (50% metal density), add decap fill |
 | 5 | OpenMPW shuttle rejected (DRC/ERC) | Misses shuttle window | Low | Run full DRC/ERC before submission; use Magic (same as Efabless check) |
