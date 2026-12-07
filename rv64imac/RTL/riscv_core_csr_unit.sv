@@ -471,7 +471,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= intr_trap_pc;   // pipelined: committed to mepc in setting_up
 
@@ -480,7 +480,7 @@ begin:trap_setup_proc
                               mcause[63] <= 1'b1;
                               mcause[62:0] <= `s_external_interrupt;
                               o_csr_unit_ack <= 1'b1;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
@@ -517,7 +517,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= intr_trap_pc;   // pipelined: committed to mepc in setting_up
 
@@ -525,7 +525,7 @@ begin:trap_setup_proc
                               mtinst <= 64'b0;
                               mcause[63] <= 1'b1;
                               mcause[62:0] <= `s_timer_interrupt;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
@@ -561,7 +561,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= i_csr_unit_pc;   // pipelined: committed to mepc in setting_up
 
@@ -569,7 +569,7 @@ begin:trap_setup_proc
                               mtinst <= i_csr_unit_instr;
                               mcause[63] <= 1'b0;
                               mcause[62:0] <= `illegal_instr;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
@@ -605,7 +605,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= i_csr_unit_pc;   // pipelined: committed to mepc in setting_up
 
@@ -613,7 +613,7 @@ begin:trap_setup_proc
                               mtinst <= i_csr_unit_instr;
                               mcause[63] <= 1'b0;
                               mcause[62:0] <= `instr_addr_misaligned;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
@@ -665,7 +665,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= i_csr_unit_pc;   // pipelined: committed to mepc in setting_up
 
@@ -673,7 +673,7 @@ begin:trap_setup_proc
                               mtinst <= i_csr_unit_instr;
                               mcause[63] <= 1'b0;
                               mcause[62:0] <= `ebreak;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
@@ -708,7 +708,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= i_csr_unit_pc;   // pipelined: committed to mepc in setting_up
 
@@ -716,7 +716,7 @@ begin:trap_setup_proc
                               mtinst <= i_csr_unit_instr;
                               mcause[63] <= 1'b0;
                               mcause[62:0] <= `sw_access_fault;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
@@ -751,7 +751,7 @@ begin:trap_setup_proc
                   begin
                     current_state <= setting_up;
                       case (current_mode)
-                        `m_mode:
+                        default:   // `m_mode, and the 00 an mret leaves behind
                           begin
                               trap_pc_reg <= i_csr_unit_pc;   // pipelined: committed to mepc in setting_up
 
@@ -759,7 +759,7 @@ begin:trap_setup_proc
                               mtinst <= i_csr_unit_instr;
                               mcause[63] <= 1'b0;
                               mcause[62:0] <= `lw_access_fault;
-                              mstatus_mpp <= `m_mode;
+                              mstatus_mpp <= current_mode;
                           end
 
                         `s_mode:
