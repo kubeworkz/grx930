@@ -193,7 +193,7 @@ as the plan of record by the GF180MCU vehicle in the status block above.
 | Packaging (QFN/BGA) | $500–$2,000 | Depends on pin count |
 | PCB test fixture | $1,000–$3,000 | Custom test board |
 | Characterization | $2,000–$5,000 | Basic I/O timing, power measurement |
-| **Total (first silicon)** | **$13,500–$20,000** | |
+| **Total (first silicon, September 2026 option)** | **$13,500–$20,000** | |
 
 **Area, as measured** (`c930/asic/build/sky130_mapped1/stat.rpt`):
 
@@ -216,7 +216,7 @@ as the plan of record by the GF180MCU vehicle in the status block above.
 | SRAM compiler (ARM Artisan) | $10,000–$50,000 | Or use open-source OpenRAM |
 | Packaging | $2,000–$5,000 | BGA with wire bonding |
 | Test board + fixtures | $5,000–$10,000 | High-speed test environment |
-| **Total (first silicon)** | **$167,000–$215,000** | |
+| **Total (first N28 silicon — September option study)** | **$167,000–$215,000** | |
 
 ### 3.3 Production Volume (TSMC N28, 10K units)
 

@@ -44,7 +44,7 @@ for the GF180 path; section 7 costs it.
 | **Test Board (prototype)** | $1 000 – $3 000 | Simple board with UART, JTAG, power regulator. |
 | **Silicon Characterization** | $2 000 – $5 000 | Probe‑test, functional validation, NPU GEMM sweep. |
 | **Engineering effort** | $0 (internal) | All tooling is open‑source; only staff time. |
-| **Grand Total (first silicon)** | **$13.5 k – $20 k** | Rough estimate; contingency ~20 %. |
+| **Grand Total (first silicon, September 2026 option)** | **$13.5 k – $20 k** | Rough estimate; contingency ~20 %. |
 
 ---
 
@@ -59,7 +59,7 @@ for the GF180 path; section 7 costs it.
 | **Test Fixtures & Automated Test** | $5 k – $10 k | JTAG, UART, high‑speed I/O, power measurement. |
 | **Full Mask Set** | **≈ $1 M** | One‑time NRE for a 3‑5 mm² die. |
 | **Per‑Die Cost (10 k units)** | $15 – $20 | Wafer cost (~$3 k per wafer, 500 dies, 80 % yield) + packaging & test. |
-| **Grand Total (first N28 silicon)** | **$167 k – $215 k** | Includes shuttle, tooling, and initial packaging. |
+| **Grand Total (first N28 silicon — September option study)** | **$167 k – $215 k** | Includes shuttle, tooling, and initial packaging. |
 
 ---
 
