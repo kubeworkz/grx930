@@ -48,7 +48,7 @@ for the GF180 path; section 7 costs it.
 
 ---
 
-## 3. Detailed Cost Breakdown (TSMC N28 Production Path)
+## 3. Detailed Cost Breakdown (TSMC N28 Production Path, September option study)
 
 | Item | Cost | Remarks |
 |------|------|----------|

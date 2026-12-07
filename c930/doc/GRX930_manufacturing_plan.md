@@ -120,7 +120,7 @@ figure can be relied on.
 
 **Best for:** First silicon validation, FPGA-alternative prototyping, academic/research publication
 
-### 2.2 Option B: TSMC N28 (Production Path)
+### 2.2 Option B: TSMC N28 (the September production-path option study)
 
 | Parameter | Value |
 |-----------|-------|
@@ -206,7 +206,7 @@ as the plan of record by the GF180MCU vehicle in the status block above.
 | ChipIgnite limit | 16 mm² | die area |
 | **Die vs limit** | **over 16 mm²** | a die must also hold the 2,308,594 combinational cells, the macros and a pad ring |
 
-### 3.2 TSMC N28 (MPW Shuttle)
+### 3.2 TSMC N28 (the September MPW-shuttle option study)
 
 | Item | Cost | Notes |
 |------|------|-------|
@@ -218,7 +218,7 @@ as the plan of record by the GF180MCU vehicle in the status block above.
 | Test board + fixtures | $5,000–$10,000 | High-speed test environment |
 | **Total (first N28 silicon — September option study)** | **$167,000–$215,000** | |
 
-### 3.3 Production Volume (TSMC N28, 10K units)
+### 3.3 Production Volume (TSMC N28, September option study, 10K units)
 
 | Item | Cost |
 |------|------|
@@ -445,7 +445,7 @@ Week 19–20: Silicon validation
 
 **Total: ~20 weeks from RTL freeze to validated silicon**
 
-### 7.2 TSMC N28 (Production Path)
+### 7.2 TSMC N28 (the September production-path option study)
 
 ```
 Week 0:   SKY130 silicon validated (prerequisite)
