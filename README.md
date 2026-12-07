@@ -312,7 +312,7 @@ For gate-level PDFs (individual LUTs, FFs, BRAMs):
 **FPGA (current):** Fully synthesized and routed on xc7a200tsbg484-1. BRAM-based DDR stub provides 64 KB for firmware boot. Ready for hardware validation.
 
 **ASIC (future):** The design targets Xilinx primitives (LUTRAM, BRAM, DSP48). An ASIC flow would require:
-- Standard cell library (SkyWater SKY130, TSMC N28, etc.)
+- Standard cell library (SkyWater SKY130, TSMC N28, GlobalFoundries GF180MCU, etc.)
 - Technology mapping of Xilinx primitives to SRAM macros
 - DFT (scan chains, JTAG, BIST)
 - Clock tree synthesis and physical design
