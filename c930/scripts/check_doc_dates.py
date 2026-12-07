@@ -33,7 +33,8 @@ Usage:
   python3 scripts/check_doc_dates.py path/to/doc.md  # any file, same rules
 
 Exit status: 0 when every heading and total is qualified, 1 listing each
-offender as file:line: reason, 2 on an unreadable file.
+offender as file:line: reason, 2 on an unreadable file. A passing run ends with
+the line `DOC DATES: PASS`, which is the evidence string chip_gates.sh matches.
 """
 
 from __future__ import annotations
@@ -121,6 +122,10 @@ def main(argv: list[str]) -> int:
 
     for path in paths:
         print(f"ok  {path}")
+    # One stable line for a gate harness to match, independent of the checkout
+    # path: c930/asic_gf180mcu/build/chip_gates.sh quotes it as this gate's
+    # evidence, the same way the other gates quote their own verdict lines.
+    print("DOC DATES: PASS")
     return 0
 
 
