@@ -320,6 +320,10 @@ For gate-level PDFs (individual LUTs, FFs, BRAMs):
 
 ### SKY130 flow
 
+**Status: the recorded September 2026 option, not the current first-silicon path.** The
+vehicle being built is the GF180MCU test chip in `c930/asic_gf180mcu`; what follows
+documents the SKY130 flow as it stands, for the record.
+
 The SKY130 side now runs on LibreLane 3 in the same pre-check image as the GF180 arms
 (`ghcr.io/wafer-space/gf180mcu-precheck`), and gets its PDK the same way they do: a prebuilt
 sky130A fetched once by `ciel` and handed to the flow with `--manual-pdk`, so no step of the run
@@ -363,11 +367,13 @@ Storage is foundry SRAM rather than flip-flops in this build (`VERILOG_DEFINES:
 from the PDK tree. The define is flow-scoped — `make sim`, the FPGA build and the GF180 arms keep
 the flop arrays. The two cache memories synthesize to eight macro instances each (17 cells,
 26 MB peak, 0.05 s) in place of 32K flops (175 MB, 3.8 s). The L2's *directory* (4×512×50 tag
-registers and 4×512×16 sharer registers, written at dynamic per-element indices) is still flops
-and is what keeps `Yosys.JsonHeader` from completing: the frontend demotes those arrays to
-registers and the run passes 13 GB before it is killed, so `make synth` does not finish yet.
-Making the tag and sharer banks inferable as memories (per-way read ports inside the generate
-blocks) or moving them to macros with a one-cycle-earlier read is the next step.
+registers and 4×512×16 sharer registers, written at dynamic per-element indices) is still flops,
+and those arrays are what make `Yosys.JsonHeader` expensive: the frontend demotes them to
+registers, and the step needs about 12 GB resident. A 13 GB box was killed there; on a 30 GB box
+it completes, and `make synth` runs on into ABC's technology mapping, where the hours go on a
+2.3 M-cell netlist and whose `amap` pass prints nothing until it finishes. Making the tag and
+sharer banks inferable as memories (per-way read ports inside the generate blocks) or moving
+them to macros with a one-cycle-earlier read is the next step.
 
 ## Git Workflow
 
