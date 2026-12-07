@@ -97,8 +97,8 @@ much smaller part: its die is the wafer.space 1×1 slot recorded in
 | **Die area** | ~18–22 mm² for GRX930 |
 
 **Not fundable as priced.** The row above prices the **≤16 mm²** ChipIgnite
-tier. Synthesis puts the design's **flops alone at 8.0 mm²** (392,607 flops,
-`c930/asic/build/sky130_mapped1/stat.rpt`), with **2.28 M combinational cells**
+tier. Synthesis puts the design's **flops alone at 8.0 mm²** (360,569 flops,
+`c930/asic/build/sky130_mapped1/stat.rpt`), with **2,308,594 combinational cells**
 and **96 SRAM macros (128 KB total)** on top that the stat could not measure — a
 **≥8.0 mm² logic floor** before a pad ring, and so a die over 16 mm². The die-area
 row's **~18–22 mm²** points the same way; the floor is the measured half of that
@@ -176,9 +176,9 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 
 **Decision taken in September 2026: ChipIgnite $10K tier (≤16 mm²)** — at the time
 it rested on a 12.1 mm² area estimate. The synthesis stat shows the design cannot
-be that small: its **flops alone occupy 8.0 mm²** (392,607 flops,
+be that small: its **flops alone occupy 8.0 mm²** (360,569 flops,
 `c930/asic/build/sky130_mapped1/stat.rpt`; `mapped2` reports the same), with
-**2.28 M combinational cells** on top that the stat never mapped and **96 SRAM
+**2,308,594 combinational cells** on top that the stat never mapped and **96 SRAM
 macros (128 KB total)** whose area it never counted. So the area is a **≥8.0 mm²
 logic floor**, and any die built around it is over the 16 mm² tier limit — the
 header's ~18–22 mm² is the better-founded band. Either way the path is superseded
@@ -199,12 +199,12 @@ as the plan of record by the GF180MCU vehicle in the status block above.
 
 | Component | Area | Basis |
 |-----------|------|-------|
-| Flops (392,607) | 8.0 mm² | measured — 296,178 `dfxtp_2` + 64,290 `dfrtp_2` + 101 `dfstp_2` |
-| Combinational cells (2.28 M) | not measured | stat reports "Area for cell type … is unknown"; the gates were never mapped |
+| Flops (360,569) | 8.0 mm² | measured — 296,178 `dfxtp_2` + 64,290 `dfrtp_2` + 101 `dfstp_2` |
+| Combinational cells (2,308,594) | not measured | stat reports "Area for cell type … is unknown"; the gates were never mapped |
 | SRAM macros (96, 128 KB total) | not measured | 64×`sky130_sram_1kbyte` + 32×`sky130_sram_2kbyte`; area absent from the stat |
 | **Logic floor** | **≥8.0 mm²** | flops alone, before one combinational gate or macro |
 | ChipIgnite limit | 16 mm² | die area |
-| **Die vs limit** | **over 16 mm²** | a die must also hold the 2.28 M combinational cells, the macros and a pad ring |
+| **Die vs limit** | **over 16 mm²** | a die must also hold the 2,308,594 combinational cells, the macros and a pad ring |
 
 ### 3.2 TSMC N28 (MPW Shuttle)
 
