@@ -16,6 +16,7 @@
 #   make synth      ECP5 synthesis resource/latch report (oss-cad-suite; real design)
 #   make synth-fit   ECP5 synthesis + P&R Fmax (cache-shrunk fit test)
 #   make check-mac-pinning  no hard-coded licensed MAC; grx930-build in sync
+#   make check-doc-dates    no SKY130/N28 heading or total loses its September date
 #   make clean      remove build artifacts and the VCD dump
 #
 #   Add PTM_C=1 to build with PTM-C in place of the systolic array (see below).
@@ -363,6 +364,17 @@ wave: soc
 # this checkout. run_full_wsl_retry.sh runs the same guard as its pre-flight.
 check-mac-pinning:
 	bash synth_xilinx/check_mac_pinning.sh
+
+# ---------------------------------------------------------------------------
+# Doc dates guard
+# ---------------------------------------------------------------------------
+# Fails if doc/GRX930_manufacturing_plan.md or doc/GRX930_cost_estimate.md grows a
+# heading or total row that names SKY130 or N28 without saying which side of the
+# September 2026 decision it is on -- an unqualified label reads as a live plan.
+# Reparses the two markdown files; no toolchain, no network. The hosted gates job
+# in .github/workflows/build-gf180mcu.yml runs the same script.
+check-doc-dates:
+	$(PYTHON) scripts/check_doc_dates.py
 
 # ---------------------------------------------------------------------------
 # Vivado synthesis + implementation (Xilinx Artix-7 / Nexys Video)

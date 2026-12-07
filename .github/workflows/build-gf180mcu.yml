@@ -184,6 +184,14 @@ jobs:
           make --version | head -1
           python --version
 
+      # The docs' September date: a heading or total in the manufacturing plan or
+      # cost estimate that names SKY130 or N28 without saying which side of the
+      # September decision it is on reads as a live plan. Cheap, hosted, needs no
+      # toolchain -- c930/scripts/check_doc_dates.py only reparses two markdown
+      # files, and `make check-doc-dates` runs the same script by hand.
+      - name: September qualifiers (manufacturing docs)
+        run: python3 c930/scripts/check_doc_dates.py
+
       # One step, because there is one definition. It runs every gate even when an
       # earlier one fails and reports each verdict, so this log is the whole
       # picture rather than the first failure. With a missing toolchain it reports
