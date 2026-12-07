@@ -669,7 +669,7 @@ just for the accumulators).
 2. **Drop FP16 accumulator** — keep 8×8 for INT8 only (~35K LUTs, fits on 100T)
 3. **4×8 array** (32 PEs) — ~50K LUTs, fits on 100T
 
-#### 8×8 array on Artix-7 200T (xc7a200tfbg484-1)
+#### 8×8 array on Artix-7 200T (the run's part is not recorded in this tree)
 
 | Resource | Used | Available | Util% |
 |----------|------|-----------|-------|
