@@ -682,6 +682,15 @@ just for the accumulators).
 The critical path is the clock divider (1.7 ns), not the NPU — the CARRY4
 chains handle the 8×8 FP16 accumulator cascade in ~1.5 ns.
 
+**Caveat — this is not a routed design frequency.** The run behind those numbers
+declared only `sys_clk` (100 MHz) and no generated clock on the CLK_DIV output, so
+Vivado timed **2 endpoints** — the divider flops — and reported "all constraints met"
+over those two. 513.8 MHz is 1000/(10 − 8.054): that divider slack restated as a
+frequency, with the NPU not on the timed path at all. `c930/synth_xilinx/xc7a200t_clock.xdc`
+records the diagnosis, and `c930/build/vivado_fbg484_backup/post_impl_timing.rpt`
+shows the same shape. For a constrained measurement of the same logic, see the -100T
+and out-of-context runs elsewhere in this document.
+
 **Throughput at 513.8 MHz:** 64 PEs × 513.8M MAC/s = **65.8 TOPS (INT8)**
 
 **Fmax progression across platforms:**
