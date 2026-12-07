@@ -480,7 +480,7 @@ Week 47–50: Silicon validation
 | # | Risk | Impact | Likelihood | Mitigation |
 |---|------|--------|------------|------------|
 | 1 | ASIC synthesis reveals timing violation at 100 MHz | Blocks tapeout | Medium | SKY130 is 130nm — generous timing; close to 50 MHz if needed |
-| 2 | SRAM macros don't fit in available area | Die area blow-up | Low | The macros are already measured at 21.31 mm² — the largest single term, more than the 16 mm² tier — so the mitigation is an RTL sizing change (fewer or smaller buffers), not a compiler option |
+| 2 | SRAM macros don't fit in available area | Die area blow-up | High | The macros are already measured at 21.31 mm² — the largest single term, more than the 16 mm² tier — so the mitigation is an RTL sizing change (fewer or smaller buffers), not a compiler option |
 | 3 | LVS errors from unmatched netlist | Delays tapeout | Medium | Run LVS early and often during physical design |
 | 4 | Power grid insufficient for NPU peak activity | IR drop violation | Medium | Over-design power grid (50% metal density), add decap fill |
 | 5 | OpenMPW shuttle rejected (DRC/ERC) | Misses shuttle window | Low | Run full DRC/ERC before submission; use Magic (same as Efabless check) |
