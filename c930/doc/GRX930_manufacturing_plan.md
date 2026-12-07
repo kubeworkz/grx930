@@ -486,6 +486,7 @@ Week 47–50: Silicon validation
 ---
 
 ## 9. Open-Source Tool Flow (SKY130)
+<!-- check_doc_dates: descriptive -->
 
 ### 9.1 Required Tools
 
@@ -533,6 +534,7 @@ vvp build/asic/c930_soc.vvp
 ---
 
 ## 10. Comparison: FPGA vs SKY130 vs N28
+<!-- check_doc_dates: descriptive -->
 
 | Metric | FPGA (xc7a200t) | SKY130 | TSMC N28 |
 |--------|-----------------|--------|----------|

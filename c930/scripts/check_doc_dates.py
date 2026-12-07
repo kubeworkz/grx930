@@ -13,9 +13,12 @@ which makes it worth a check rather than a habit.
 What is checked, in each file given (default: the two manufacturing documents):
 
   headings  every ## to #### heading that names SKY130, N28, ChipIgnite,
-            Efabless or "first silicon" must also contain "September", unless it
-            is one of the two descriptive headings listed in ALLOWED_HEADINGS --
-            a tool-flow section and a metric comparison assert no commitment.
+            Efabless or "first silicon" must also contain "September", unless the
+            section is marked descriptive: a heading followed, after any blank
+            line, by the marker line in DESCRIPTIVE_MARKER. A tool-flow
+            description or a metric comparison asserts no commitment, and the
+            marker says so deliberately -- so it survives a rename of the section
+            and a commitment heading cannot inherit it by accident.
 
   totals    every table row whose label names "first silicon" or "first N28
             silicon", and every row labelled Total that names SKY130 or N28,
@@ -49,13 +52,12 @@ DEFAULT_FILES = (
     DOC_DIR / "GRX930_cost_estimate.md",
 )
 
-# Descriptive headings, by title rather than by line: they name a foundry to say
-# what they compare or which toolchain they describe, and commit to nothing, so
-# neither the heading nor the rows under it need a date.
-ALLOWED_HEADINGS = {
-    "9. Open-Source Tool Flow (SKY130)",
-    "10. Comparison: FPGA vs SKY130 vs N28",
-}
+# A descriptive section -- a tool-flow description, a metric comparison -- names a
+# foundry without committing to it, so it needs no date. It says so with a marker
+# line under its heading, not with its wording: renaming the section keeps the
+# exemption, and adding the marker is the deliberate act that grants it, so a
+# commitment heading cannot pick one up by being titled "Comparison".
+DESCRIPTIVE_MARKER = "<!-- check_doc_dates: descriptive -->"
 
 FOUNDRY = re.compile(r"SKY130|N28|ChipIgnite|Efabless|first[-\s]?silicon", re.IGNORECASE)
 FIRST_SILICON = re.compile(r"first[-\s]?silicon", re.IGNORECASE)
@@ -70,6 +72,15 @@ def normalise(text: str) -> str:
     return text.replace("\u2011", "-").replace("\u2010", "-")
 
 
+def next_content_line(lines: list[str], after: int) -> str:
+    """The first non-blank line after index `after`, normalised and stripped."""
+    for line in lines[after:]:
+        text = normalise(line).strip()
+        if text:
+            return text
+    return ""
+
+
 def check_file(path: Path) -> list[str]:
     try:
         raw = path.read_text(encoding="utf-8")
@@ -78,22 +89,23 @@ def check_file(path: Path) -> list[str]:
         raise SystemExit(2)
 
     problems: list[str] = []
-    section = ""  # title of the enclosing heading, for the descriptive sections
-    for number, line in enumerate(raw.splitlines(), start=1):
+    lines = raw.splitlines()
+    descriptive = False  # is the enclosing section marked descriptive?
+    for number, line in enumerate(lines, start=1):
         text = normalise(line)
         lowered = text.lower()
 
         heading = HEADING.match(text)
         if heading:
-            section = normalise(heading.group(2).strip())
-            if FOUNDRY.search(section) and QUALIFIER not in lowered:
-                if section not in ALLOWED_HEADINGS:
-                    problems.append(f"{path}:{number}: heading names a path but not its date: {section}")
+            title = normalise(heading.group(2).strip())
+            descriptive = next_content_line(lines, number) == DESCRIPTIVE_MARKER
+            if FOUNDRY.search(title) and QUALIFIER not in lowered and not descriptive:
+                problems.append(f"{path}:{number}: heading names a path but not its date: {title}")
             continue
 
         if not text.lstrip().startswith("|"):
             continue
-        if section in ALLOWED_HEADINGS:  # comparison rows, not commitments
+        if descriptive:  # comparison rows under a marked section, not commitments
             continue
         cells = [cell.strip() for cell in text.strip().strip("|").split("|")]
         if not cells:
