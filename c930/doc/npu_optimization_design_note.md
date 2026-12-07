@@ -347,6 +347,15 @@ assign o_c_rdata = c_mem[i_c_raddr];  // combinational read (OPREG disabled)
 | **Routed Fmax** | **513.8 MHz** |
 | Critical path | Clock divider (1.7 ns), not NPU |
 
+**Caveat — this is not a routed design frequency.** The run behind these numbers
+declared only `sys_clk` (100 MHz) and no generated clock on the CLK_DIV output, so
+Vivado timed **2 endpoints** — the divider flops — and reported "all constraints met"
+over those two. 513.8 MHz is 1000/(10 − 8.054): that divider slack restated as a
+frequency, with the NPU not on the timed path at all. `c930/synth_xilinx/xc7a200t_clock.xdc`
+records the diagnosis, and `c930/build/vivado_fbg484_backup/post_impl_timing.rpt`
+shows the same shape. For a constrained measurement of the same logic, see the -100T
+and out-of-context runs.
+
 ### Throughput
 
 | Precision | PE ops/cycle | TOPS @ 513.8 MHz |
