@@ -2,6 +2,10 @@
 
 This directory contains the Vivado project flow for synthesizing the C930 SoC.
 
+**Status:** FPGA validation is the current build. The first-silicon vehicle is the
+GF180MCU test chip in [`../asic_gf180mcu`](../asic_gf180mcu); SKY130 is the recorded
+September 2026 option, not the path being built.
+
 > **Target, as of the 2026-12-03 rebuild: Nexys Video (`xc7a200tsbg484-1`).**
 > `create_project.tcl` builds the board's own part, **`XC7A200T-1SBG484C`**
 > (`xc7a200tsbg484-1` in Vivado's naming, device `7a200t-sbg484`), and adds
