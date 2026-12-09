@@ -1,5 +1,7 @@
 # Antenna waiver request — GRX930 `prod01_drt16.odb`
 
+**VOID — CANCELLED. No wafer.space submission. Do not send.**
+
 **To:** wafer.space — `info@wafer.space`  
 **From:** Dave Cook, Gridworkz — `dave@gridworkz.com`  
 **Date:** December 12, 2026  
@@ -38,4 +40,4 @@ Signed for Gridworkz:
 ______________________________  
 **Dave Cook**  
 Founder, Gridworkz  
-Date: December 12, 2026
+Date: December 12, 2026 — **VOID — CANCELLED.**
