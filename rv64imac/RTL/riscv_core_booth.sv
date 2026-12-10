@@ -11,6 +11,10 @@ module riscv_core_booth
   output logic              o_booth_done,
   output logic [2*XLEN-1:0] o_booth_product
 );
+`ifndef SYNTHESIS
+initial if (XLEN != 64) $error("riscv_core_booth requires XLEN=64 for riscv_core_add65_prefix");
+`endif
+
 typedef enum logic {IDLE, MUL} State;
 
 State state_reg, state_next;
@@ -19,6 +23,18 @@ logic [XLEN-1:0]        multiplier_reg, multiplier_next;          // M reg
 logic [XLEN-1:0]        accumulator_reg, accumulator_next;  // A reg
 logic                   carry_reg;
 logic [$clog2(XLEN):0]  cnt_reg, cnt_next;                  // n counter
+logic [XLEN:0]          booth_sum;                          // 65-bit add result
+
+// The flat E0b screen showed this add as the worst path: ABC mapped the
+// 64-bit accumulator add as a 64-stage ripple.  Use the same Kogge-Stone
+// prefix adder as the divider; {carry, sum} is the 65-bit add result.
+riscv_core_add65_prefix u_riscv_core_add65_prefix_booth (
+  .i_add65_a   ({1'b0, accumulator_reg}),
+  .i_add65_b   ({1'b0, i_booth_multiplicand}),
+  .i_add65_sub (1'b0),
+  .o_add65_sum (booth_sum),
+  .o_add65_cout()
+);
     
 always_ff @(posedge i_booth_clk, negedge i_booth_rstn)
   begin: state_register_proc
@@ -67,8 +83,7 @@ always_comb
         begin
           if (multiplier_reg[0])
             begin
-              {carry_reg, accumulator_next} = accumulator_reg + i_booth_multiplicand;
-              {carry_reg, accumulator_next, multiplier_next} = {carry_reg, accumulator_next, multiplier_reg} >>> 1;
+              {carry_reg, accumulator_next, multiplier_next} = {booth_sum, multiplier_reg} >>> 1;
             end
           else
             begin

@@ -211,7 +211,6 @@ logic [1:0]  csr_op_ex;
 logic [63:0] csr_src_ex;
 logic        mret_ex;
 logic        sret_ex;
-logic        instr_addr_miss_ex;
 logic        csr_wen_ex;
 
 //---MEMORY STAGE---//
@@ -1191,9 +1190,7 @@ u_riscv_core_branch_unit
   ,.i_branch_unit_srcB   (src_b_out)
   ,.i_branch_unit_funct3 (id_ex_pipe_funct3)
   ,.o_branch_unit_istaken(istaken_ex)
-  ,.i_branch_unit_targetPC(mux_to_stg2[1:0])
   ,.i_branch_unit_enable(id_ex_pipe_branch)
-  ,.o_branch_unit_addr_mismatch(instr_addr_miss_ex) ////////////////for CSR direct
 );
 
 riscv_core_pcsrc 
@@ -1205,15 +1202,19 @@ u_riscv_core_pcsrc
   ,.o_pcsrc_pcsrc_ex (pcsrc_ex)
 );
 
-riscv_core_64bit_adder
-#(
-  .XLEN (64)
-)
-u_riscv_core_64bit_adder_target_pc_ex
+// Two-cycle target adder: the low half runs in ID and the registered carry
+// and high half complete in EX.  pc_plus_imm is still available when the
+// branch comparator resolves, so pcsrc_ex and the PC mux keep their timing.
+riscv_core_target_adder_2cyc
+u_riscv_core_target_adder_2cyc_ex
 (
-  .i_64bit_adder_srcA   (id_ex_pipe_pc)
-  ,.i_64bit_adder_srcB  (id_ex_pipe_imm)
-  ,.o_64bit_adder_result(pc_plus_imm)
+  .i_clk        (i_riscv_core_clk)
+  ,.i_rst_n      (i_riscv_core_rst_n)
+  ,.i_pipe_clr   (hu_flush_ex)
+  ,.i_pipe_en_n  (hu_stall_ex)
+  ,.i_id_pc      (if_id_pipe_pc)
+  ,.i_id_imm     (immext_id)
+  ,.o_ex_target  (pc_plus_imm)
 );
 
 riscv_core_mux2x1
@@ -1929,7 +1930,7 @@ u_riscv_core_csr_unit
     //exception signals
   ,.i_csr_unit_illegal_instr_id(illegal_input_to_csr)
   ,.i_csr_unit_illegal_instr_exe(1'b0)//still there's some editing here
-  ,.i_csr_unit_instr_addr_misaligned(instr_addr_miss_ex)
+  ,.i_csr_unit_instr_addr_misaligned(1'b0)
   ,.i_csr_unit_lw_access_fault(load_fault)
   ,.i_csr_unit_sw_access_fault(csr_store_fault)
     //flush signals
