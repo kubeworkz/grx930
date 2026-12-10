@@ -57,6 +57,90 @@ deleting the dead logic.  Area is 7 µm² smaller at both corners.
 Both corners still fail the E0b pass rule of zero-wire WNS at least −200 ps:
 TT misses by 652.69 ps and SS by 1596.75 ps.  G1 stays closed.
 
+### 2026-12-10 limiter classification
+
+The final flat screen was repeated with the flat script.  The same RTL was
+also run with the named script; a separate `src`-attribute netlist names the
+cone.  That netlist uses the flat cell numbers, so a name from it can be read
+against the flat log.
+
+#### Flat-path check
+
+The re-run flat TT log names the worst path `_182296_` -> `_181601_`
+(−852.69 ps).  The named log names the same path `_181366_` -> `_180671_`.
+All 49 cell/pin pairs in the two path lists differ by exactly +930 in the Yosys
+private-name index; every stage has the same type, pin, slew, cap, fanout and
+delay.  The two logs are one path.  The first two paths match at −852.69 ps
+and −816.66 ps.
+
+`build/riscv_core_top_e0b_TT_attr.v` is the attribute twin of the flat
+netlist.  After the `(* ... *)` lines are removed, it equals
+`build/riscv_core_top_e0b_TT.v` line for line.  It names the flat cells:
+
+- `_182296_` is a `riscv_core_booth` register
+  (`riscv_core_booth.sv:39.1-55.6`).  It is one bit of the 7-bit `cnt_reg`
+  group `_182295_`..`_182301_`; `_182301_` has `SETN` tied to reset, which
+  matches the counter reset value 64.  The cone starts with `_102971_` (AND5
+  of `_004971_`..`_004975_`), `_102973_` (AND3 of `_003124_`, `_004976_`,
+  `_047410_`) and `_125825_` (OR5); these gates form the `cnt_reg`
+  zero-compare cone.
+- `_181601_` is a `riscv_core_pipe` register
+  (`riscv_core_pipe.sv:26.1-43.4`).  Its QN output (`_008330_`) goes through
+  an inverter (`_092740_`) and a buffer (`_092741_`) to
+  `mem_read_address[59]`.  Its D pin is the Y pin of `_128151_`, an OAI22
+  gate on `A1 _048972_`, `A2 _062530_`, `B1 _062537_`, `B2 _064890_`.
+  `_048972_` is a buffer of `_008330_`, the same flop's QN, so `A1` is the
+  feedback.  `_062530_` and `_062537_` are buffered control nets
+  (`_043126_`, `_043130`), and each buffer copy drives 10 pins, so they are
+  the shared select.  `_064890_` drives no other pin.  The path arrives at
+  `B2`, the per-bit side, not at the shared select.
+
+`_181366_` in the attribute netlist carries
+`riscv_core_non_restoring.sv:66.3-92.8` with `D _024440_` and `QN _007963_`.
+That is not the cell on this path: the named `_181366_` has `D _027431_` and
+`QN _004972_`, the same connections as the flat `_182296_` (booth).  The name
+is the same, the cell is not.
+
+The flat limiter is the booth counter compare cone into the per-bit data side
+of the address pipe stage.  It is not the `div_out` negate, and it is not the
+stage enable.  The compare is `_102971_`, `_102973_` and `_125825_`; the rest
+of the path is a long combinational cone that ends at `_064890_`, which this
+check does not classify.  The `div_out` cut below was measured on a different
+cone; its regression does not classify the flat limiter.  The registered-negate
+next candidate is not supported.
+
+#### Prior cut (measured, reverted)
+
+A cut replaced both ripples in the named `div_out` cone with the existing
+65-bit Kogge-Stone subtractor (`0 - value`, `sub=1`).  The divider unit test
+passed:
+
+    E0B_DIV_CHECK checks=15 errors=0
+
+The screen got worse at both corners:
+
+| Corner | WNS before | WNS after the cut | Change | TNS after the cut | Area |
+|---|---:|---:|---:|---:|---:|
+| TT | −852.69 ps | −904.31 ps | −51.62 ps | −3,221,341.50 ps | 10,735 µm² |
+| SS | −1796.75 ps | −1872.52 ps | −75.77 ps | −9,167,771.00 ps | 10,742 µm² |
+
+The saved cut log has the summary only.  The RTL is reverted in both trees,
+and the screen re-run confirms the committed baseline: TT −852.69 ps,
+SS −1796.75 ps, area 10,714/10,721 µm².
+
+Next step: the next candidate should target the booth counter compare and the
+cone that feeds the address-stage data input.  The stage enable and the
+registered negate in `div_out` are not the next cut.
+
+Artifacts: `build/e0b_divcut_run.log`, `build/e0b_div_check_divcut.log`,
+`build/e0b_sta_TT.log`, `build/e0b_sta_TT_named_new.log`,
+`build/riscv_core_top_e0b_TT.v`, `build/riscv_core_top_e0b_TT_attr.v`.
+
+Current `build/e0b_sta_TT.log` SHA-256:
+`1e7c96a0b3cc7312bcf7ea097bfa319b751f84fa57cd452d1b2ff8736b22b13d`;
+`build/riscv_core_top_e0b_TT.v` SHA-256:
+`52c8ebeba85da46fa8a1157ca85ad9a8b77070c751bd53428978aa823ed0f078`.
+
 ### Functional checks
 
     BOOTH_PREFIX checks=206 errors=0
