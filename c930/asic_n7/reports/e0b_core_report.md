@@ -174,12 +174,40 @@ first path is `_184126_` -> `_181567_`.  The limiter moved to the register at
 `_183916_` and the cone after it, and that cone is slower.  The RTL is
 reverted in both trees.
 
+#### Result-register cut (measured, reverted)
+
+The booth-product cut was re-run with a register on the multiplier result.
+`mul_result` is registered when the booth pulses done, and the control FSM
+sees the delayed done, so every multiply takes one more cycle.  The split is
+at `mul_out`, before the mul/div and result muxes.  The patch is
+`build/e0b_nextcut.patch`.
+
+The booth, divider and mul_div tests pass:
+
+    BOOTH_PREFIX checks=206 errors=0
+    E0B_DIV_CHECK checks=15 errors=0
+    MUL_DIV_PREFIX checks=290 errors=0
+
+Both corners still got worse than the baseline:
+
+| Corner | WNS before | WNS after the cut | Change | TNS after the cut | Area |
+|---|---:|---:|---:|---:|---:|
+| TT | −852.69 ps | −1067.80 ps | −215.11 ps | −3,443,561.50 ps | 10,778 µm² |
+| SS | −1796.75 ps | −2115.66 ps | −318.91 ps | −9,121,092.00 ps | 10,785 µm² |
+
+The new TT path runs `_185498_` -> `_183696_` and takes 2043.90 ps.  The SS
+first path is `_185738_` -> `_183936_` and takes 3072.12 ps.  The register
+split the `_183916_` cone, but the cone `_185498_` -> `_183696_` is now the
+limiter.  The cut netlist has no attribute twin, so this report does not name
+the source of `_185498_` or `_183696_`.  The RTL is reverted in both trees.
+
 The screen re-run after each revert confirms the committed baseline: TT
 −852.69 ps, SS −1796.75 ps, area 10,714/10,721 µm².
 
-Next step: shorten the cone from the register at `_183916_` to the pipe.  It
-must improve SS as well as TT; SS has the larger WNS miss.  The stage enable
-and the registered negate in `div_out` are not the next cut.
+Next step: re-apply `build/e0b_nextcut.patch`, synthesize the TT attribute
+netlist, and name `_185498_` and `_183696_` before the next cut.  The
+register left a 2043.90 ps tail.  The stage enable and the registered negate
+in `div_out` are not the next cut.
 
 Artifacts: `build/e0b_divcut_run.log`, `build/e0b_div_check_divcut.log`,
 `build/e0b_sta_TT.log`, `build/e0b_sta_TT_named_new.log`,
@@ -187,7 +215,10 @@ Artifacts: `build/e0b_divcut_run.log`, `build/e0b_div_check_divcut.log`,
 `build/e0b_sta_SS.log`, `build/riscv_core_top_e0b_SS.v`,
 `build/riscv_core_top_e0b_SS_attr.v`, `build/e0b_synth_SS_attr.ys`,
 `build/e0b_boothreg_run.log`, `build/e0b_boothreg_sta_TT.log`,
-`build/e0b_boothreg_sta_SS.log`.
+`build/e0b_boothreg_sta_SS.log`, `build/e0b_nextcut_run.log`,
+`build/e0b_nextcut_sta_TT.log`, `build/e0b_nextcut_sta_SS.log`,
+`build/e0b_nextcut_booth_check.log`, `build/e0b_nextcut_div_check.log`,
+`build/e0b_nextcut_muldiv_check.log`, `build/e0b_nextcut.patch`.
 
 Current `build/e0b_sta_TT.log` SHA-256:
 `1e7c96a0b3cc7312bcf7ea097bfa319b751f84fa57cd452d1b2ff8736b22b13d`;
