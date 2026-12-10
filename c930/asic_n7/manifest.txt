@@ -1,0 +1,46 @@
+E0 manifest - 2026-12-08
+worktree: /c/Users/kubew/grx930-n7/c930/asic_n7
+branch: n7-emu
+commit: 0bb7b1540374a1319d5d2e8cea5d93f3d1cc0ac9
+commit subject: Break the L2 write-data zero-delay cycle with a skid buffer
+
+Subject: riscv_core_top from c930/asic_gf180mcu/openlane2_rtl/src
+Parameters: ICACHE_INDEX_WIDTH=4, DCACHE_INDEX_WIDTH=4 (512 B I / 512 B D)
+RTL: 35 riscv_core_*.sv files, sorted-list sha256 619d14763842785e687ec95ca03d9ec75430d3d6c5874c0d5b4ba5d45602b6a0
+
+Constraints: constraints/e0.sdc, sha256 c67cbd0b4bfaf4c8aab2996ef91b21798a247bfba4df19ca61b9caa0b2d98e8e
+  create_clock -period 1000 (ps; ASAP7 Liberty time_unit 1 ps), 15 % I/O = 150 ps,
+  reset false-pathed
+ABC constraints: constraints/abc.constr (driver BUFx2_ASAP7_75t_R, load 3.898 fF)
+ABC delay target: 1000 ps; dfflibmap on the SEQ NLDM library
+
+ASAP7: ORFS platform, PDK v1.7, 7.5-track v28, RVT, NLDM
+  installed in asap7/ (lib, lef, config.mk), 213 MB
+  TT liberty-set sha256 387250cc9d934067e9b61f4741058f3ce26a8812657865df2f6855823cab3e04
+  SS liberty-set sha256 cb786d6eb71b99ab93bbab442801d218b503e701239c53a2e1a4d556a3d141c6
+  Tool binaries (Yosys/OpenROAD) stay in the pinned image; the runner requires Docker.
+
+Tools (container openroad/orfs@sha256:f9aecc32b6c4557b4744998ac249704057c9962327a0437b569736573cb001a3):
+  Yosys 0.68+post (git sha1 a5af9d690)
+  OpenROAD 26Q4-2853-g93e80ffb10
+
+WNS path: branch-unit cone, 65 gates. E0 startpoint _167760_ (build/e0_sta_TT.log);
+  name-preserving equivalent _166972_ (D = branch_unit.i_branch_unit_srcB[3])
+Auxiliary only: scripts/e0_ltp.ys runs a default synth (no E0 dfflibmap/abc -D),
+  giving a 210-level M/D path; not a claim about the E0 netlist and not the WNS path.
+
+Reproduce: cd C:/Users/kubew/grx930-n7 && bash c930/asic_n7/run_e0.sh
+Primary scripts: scripts/e0_synth_TT.ys, scripts/e0_synth_SS.ys, scripts/e0_sta.tcl
+Auxiliary checks: scripts/e0_elab.ys, scripts/e0_ltp.ys, scripts/e0_stat_mapped_hier.ys,
+  scripts/e0_synth_TT_named.ys (name-preserving TT netlist; same WNS)
+Script hashes:
+1e296b6b3fbe45068b0153f713c5de121b22120ce258cf838e71b26537a99097 *scripts/e0_synth_TT.ys
+05939062e3c6b4bf557603d6dde5c7611c29a4f4294501c2fd6930d5985946fa *scripts/e0_synth_SS.ys
+68ea1f8073c525f6a4433c9ee51e7a8dcf6bde02acfa042086d89925714fc3f1 *scripts/e0_synth_TT_named.ys
+7f08ff523be5b58bb549306e398492a35076948f9e2ec288a402695fd7a8a1e5 *scripts/e0_sta.tcl
+0ba861179cd5f7a9957bf02f7a87afe17ffb9c3e7866009279df914b243e02ca *run_e0.sh
+c67cbd0b4bfaf4c8aab2996ef91b21798a247bfba4df19ca61b9caa0b2d98e8e *constraints/e0.sdc
+30d7a22cf67892758afdb17908e26af0c3d1792f7c342d8cad91c9d7e8358866 *constraints/abc.constr
+
+Not run: placement, routing, extraction, power, DRC. Zero wire load: no SPEF,
+no estimate_parasitics.
