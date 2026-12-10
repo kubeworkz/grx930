@@ -68,10 +68,10 @@ against the flat log.
 
 The re-run flat TT log names the worst path `_182296_` -> `_181601_`
 (−852.69 ps).  The named log names the same path `_181366_` -> `_180671_`.
-All 49 cell/pin pairs in the two path lists differ by exactly +930 in the Yosys
-private-name index; every stage has the same type, pin, slew, cap, fanout and
-delay.  The two logs are one path.  The first two paths match at −852.69 ps
-and −816.66 ps.
+All 49 cell/pin pairs in the two path lists differ by exactly +930 in the
+Yosys private-name index; both clock pins are in that count.  Every stage has
+the same type, pin, slew, cap, fanout and delay.  The two logs are one path.
+The first two paths match at −852.69 ps and −816.66 ps.
 
 `build/riscv_core_top_e0b_TT_attr.v` is the attribute twin of the flat
 netlist.  After the `(* ... *)` lines are removed, it equals
@@ -91,7 +91,7 @@ netlist.  After the `(* ... *)` lines are removed, it equals
   gate on `A1 _048972_`, `A2 _062530_`, `B1 _062537_`, `B2 _064890_`.
   `_048972_` is a buffer of `_008330_`, the same flop's QN, so `A1` is the
   feedback.  `_062530_` and `_062537_` are buffered control nets
-  (`_043126_`, `_043130`), and each buffer copy drives 10 pins, so they are
+  (`_043126_`, `_043130`), and each buffer copy drives 10 loads, so they are
   the shared select.  `_064890_` drives no other pin.  The path arrives at
   `B2`, the per-bit side, not at the shared select.
 
@@ -101,13 +101,42 @@ That is not the cell on this path: the named `_181366_` has `D _027431_` and
 `QN _004972_`, the same connections as the flat `_182296_` (booth).  The name
 is the same, the cell is not.
 
-The flat limiter is the booth counter compare cone into the per-bit data side
-of the address pipe stage.  It is not the `div_out` negate, and it is not the
-stage enable.  The compare is `_102971_`, `_102973_` and `_125825_`; the rest
-of the path is a long combinational cone that ends at `_064890_`, which this
-check does not classify.  The `div_out` cut below was measured on a different
-cone; its regression does not classify the flat limiter.  The registered-negate
-next candidate is not supported.
+#### SS-path check
+
+The SS log names the worst path `_182508_` -> `_181813_`, at −1796.75 ps
+(arrival 2755.14 ps, required 958.39 ps).
+`build/riscv_core_top_e0b_SS_attr.v` is the attribute twin of the SS netlist.
+After the `(* ... *)` lines are removed, it equals
+`build/riscv_core_top_e0b_SS.v` line for line (617,681 lines).
+
+- `_182508_` has the same source block as the TT startpoint
+  (`riscv_core_booth.sv:39.1-55.6`), and its QN is the same net `_004972_`.
+  It is the same booth `cnt_reg` bit.
+- `_181813_` has the same source block as the TT endpoint
+  (`riscv_core_pipe.sv:26.1-43.4`), and its D is the same net `_024073_`.
+  Its QN `_008330_` goes through an inverter (`_092844_`) and a buffer
+  (`_092845_`) to `mem_read_address[59]`.
+- The D pin of `_181813_` is the Y pin of `_128319_`, an OAI22 gate on
+  `A1 _049093_`, `A2 _062652_`, `B1 _062658_`, `B2 _065007_`.  `_049093_`
+  is a two-buffer copy of `_008330_`, the same flop's QN, so `A1` is the
+  feedback.  `_062652_` (from NAND2 `_043234_`) and `_062658_` (from OR3
+  `_043238_`) are buffered controls with 10 loads each, so they are the
+  shared select.  `_065007_` drives only this pin.
+  The path enters the per-bit side, as at TT.
+
+Both path tables have the same 45 gates (47 pin rows from the startpoint QN
+to the endpoint D).  The gate type is the same at every stage except three
+drive strengths: SS uses `AND4x2`, `AND3x2` and `NOR3x2` where TT uses
+`AND4x1`, `AND3x4` and `NOR3x1`.  One cone limits both corners.
+
+At both corners the limiter is the booth counter compare cone into the
+per-bit data side of the address pipe stage.  It is not the `div_out` negate,
+and it is not the stage enable.  The compare is `_102971_`, `_102973_` and
+`_125825_` at TT (`_103144_`, `_103146_` and `_125998_` at SS); the rest of
+the path is a long combinational cone that ends at the endpoint data pin,
+which this check does not classify.  The `div_out` cut below was measured on
+a different cone; its regression does not classify the flat limiter.  The
+registered-negate next candidate is not supported.
 
 #### Prior cut (measured, reverted)
 
@@ -129,17 +158,27 @@ and the screen re-run confirms the committed baseline: TT −852.69 ps,
 SS −1796.75 ps, area 10,714/10,721 µm².
 
 Next step: the next candidate should target the booth counter compare and the
-cone that feeds the address-stage data input.  The stage enable and the
-registered negate in `div_out` are not the next cut.
+cone that feeds the address-stage data input.  It must improve the SS path as
+well as the TT path; SS has the larger WNS miss (−1796.75 ps against
+−852.69 ps).  The stage enable and the registered negate in `div_out` are
+not the next cut.
 
 Artifacts: `build/e0b_divcut_run.log`, `build/e0b_div_check_divcut.log`,
 `build/e0b_sta_TT.log`, `build/e0b_sta_TT_named_new.log`,
-`build/riscv_core_top_e0b_TT.v`, `build/riscv_core_top_e0b_TT_attr.v`.
+`build/riscv_core_top_e0b_TT.v`, `build/riscv_core_top_e0b_TT_attr.v`,
+`build/e0b_sta_SS.log`, `build/riscv_core_top_e0b_SS.v`,
+`build/riscv_core_top_e0b_SS_attr.v`, `build/e0b_synth_SS_attr.ys`.
 
 Current `build/e0b_sta_TT.log` SHA-256:
 `1e7c96a0b3cc7312bcf7ea097bfa319b751f84fa57cd452d1b2ff8736b22b13d`;
 `build/riscv_core_top_e0b_TT.v` SHA-256:
 `52c8ebeba85da46fa8a1157ca85ad9a8b77070c751bd53428978aa823ed0f078`.
+`build/e0b_sta_SS.log` SHA-256:
+`2f1f93b4561775b9c13f3172d1dcd3665c769c01a10aaf05911b65a997455c4c`;
+`build/riscv_core_top_e0b_SS.v` SHA-256:
+`4e832c405c64948438b9d618f6f7eb0e8784e544760eb7677bf3164dff889e1d`;
+`build/riscv_core_top_e0b_SS_attr.v` SHA-256:
+`b154f3ed20d6c7eb5f4646ed9c027bbfe672e60777e2b32a72eea2d24d28a912`.
 
 ### Functional checks
 
