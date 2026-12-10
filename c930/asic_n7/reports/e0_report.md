@@ -46,7 +46,12 @@ the 180 nm test chip. Do not start G1/E3.
 
 ## Reproduce
 
+Check out the RTL from the commit E0 ran at: `0bb7b15`.  The branch tip has
+later RTL, and the E0 scripts do not list the modules that RTL adds, so
+synthesis fails there.  The runner and scripts stay at the branch tip.
+
     cd C:/Users/kubew/grx930-n7
+    git checkout 0bb7b15 -- c930/asic_gf180mcu/openlane2_rtl/src
     bash c930/asic_n7/run_e0.sh
 
 The runner mounts this worktree at `/work`, uses
