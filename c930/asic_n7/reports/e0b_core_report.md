@@ -138,7 +138,7 @@ which this check does not classify.  The `div_out` cut below was measured on
 a different cone; its regression does not classify the flat limiter.  The
 registered-negate next candidate is not supported.
 
-#### Prior cut (measured, reverted)
+#### Divider `div_out` cut (measured, reverted)
 
 A cut replaced both ripples in the named `div_out` cone with the existing
 65-bit Kogge-Stone subtractor (`0 - value`, `sub=1`).  The divider unit test
@@ -153,21 +153,41 @@ The screen got worse at both corners:
 | TT | −852.69 ps | −904.31 ps | −51.62 ps | −3,221,341.50 ps | 10,735 µm² |
 | SS | −1796.75 ps | −1872.52 ps | −75.77 ps | −9,167,771.00 ps | 10,742 µm² |
 
-The saved cut log has the summary only.  The RTL is reverted in both trees,
-and the screen re-run confirms the committed baseline: TT −852.69 ps,
-SS −1796.75 ps, area 10,714/10,721 µm².
+The saved cut log has the summary only.  The RTL is reverted in both trees.
 
-Next step: the next candidate should target the booth counter compare and the
-cone that feeds the address-stage data input.  It must improve the SS path as
-well as the TT path; SS has the larger WNS miss (−1796.75 ps against
-−852.69 ps).  The stage enable and the registered negate in `div_out` are
-not the next cut.
+#### Booth-product cut (measured, reverted)
+
+A cut added a `DONE` state to the booth.  The product now comes from
+`{accumulator_reg, multiplier_reg}`, `done` is one cycle later, and every
+multiply takes one more cycle.  The counter compare no longer gates the
+product.
+
+Both corners got worse, so the cut is not kept:
+
+| Corner | WNS before | WNS after the cut | Change | TNS after the cut | Area |
+|---|---:|---:|---:|---:|---:|
+| TT | −852.69 ps | −1135.82 ps | −283.13 ps | −2,928,960.50 ps | 10,703 µm² |
+| SS | −1796.75 ps | −2230.61 ps | −433.86 ps | −8,546,659.00 ps | 10,710 µm² |
+
+The new TT path runs `_183916_` -> `_181357_` and takes 2109.85 ps.  The SS
+first path is `_184126_` -> `_181567_`.  The limiter moved to the register at
+`_183916_` and the cone after it, and that cone is slower.  The RTL is
+reverted in both trees.
+
+The screen re-run after each revert confirms the committed baseline: TT
+−852.69 ps, SS −1796.75 ps, area 10,714/10,721 µm².
+
+Next step: shorten the cone from the register at `_183916_` to the pipe.  It
+must improve SS as well as TT; SS has the larger WNS miss.  The stage enable
+and the registered negate in `div_out` are not the next cut.
 
 Artifacts: `build/e0b_divcut_run.log`, `build/e0b_div_check_divcut.log`,
 `build/e0b_sta_TT.log`, `build/e0b_sta_TT_named_new.log`,
 `build/riscv_core_top_e0b_TT.v`, `build/riscv_core_top_e0b_TT_attr.v`,
 `build/e0b_sta_SS.log`, `build/riscv_core_top_e0b_SS.v`,
-`build/riscv_core_top_e0b_SS_attr.v`, `build/e0b_synth_SS_attr.ys`.
+`build/riscv_core_top_e0b_SS_attr.v`, `build/e0b_synth_SS_attr.ys`,
+`build/e0b_boothreg_run.log`, `build/e0b_boothreg_sta_TT.log`,
+`build/e0b_boothreg_sta_SS.log`.
 
 Current `build/e0b_sta_TT.log` SHA-256:
 `1e7c96a0b3cc7312bcf7ea097bfa319b751f84fa57cd452d1b2ff8736b22b13d`;
