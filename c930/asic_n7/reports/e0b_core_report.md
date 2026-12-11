@@ -653,7 +653,9 @@ with a radix-4 prefix tree, so the 32-bit tree drops from five levels
 to three; the high add that the TT path uses takes the same structure.
 Alternatively, move the `pc`/`imm` input muxes in front of the IF/ID
 register.  The earlier claim that the branch-target alignment is no
-longer the limiter is stale for this RTL.  Measure both corners.
+longer the limiter is stale for this RTL.  Measure both corners.  The
+2026-12-11 addendum shows the hold run's first paths are the D-cache
+read-data mux, not the target adder.
 
 #### Target-adder cut measurement
 
@@ -736,7 +738,10 @@ Artifacts: `build/e0b_divcut_run.log`, `build/e0b_div_check_divcut.log`,
 `build/riscv_core_top_e0b_TT_attr_nextcut.v`,
 `build/e0b_synth_TT_nextcut.log`, `build/e0b_synth_TT_attr_nextcut.log`,
 `build/e0b_sta_SS.log`, `build/riscv_core_top_e0b_SS.v`,
-`build/riscv_core_top_e0b_SS_attr.v`, `build/e0b_synth_SS_attr.ys`,
+`build/riscv_core_top_e0b_SS_attr.v`,
+`scripts/e0b_synth_SS_attr.ys` (current script, moved from `build/`; it
+reads `riscv_core_add32_radix4.sv`, unlike the target-adder-cut run's
+pre-radix4 script),
 `build/e0b_boothreg_run.log`, `build/e0b_boothreg_sta_TT.log`,
 `build/e0b_boothreg_sta_SS.log`, `build/e0b_nextcut_run.log`,
 `build/e0b_nextcut_sta_TT.log`, `build/e0b_nextcut_sta_SS.log`,
@@ -1119,11 +1124,27 @@ The E0b screen re-ran on the mirror tree with the hold logic
 | TT | −624.82 ps | −671.98 ps | −47.16 ps | −2,477,567.50 ps | −2,840,948.75 ps | 10,669 µm² | 10,672 µm² |
 | SS | −1362.41 ps | −1543.52 ps | −181.11 ps | −7,347,224.00 ps | −7,929,369.50 ps | 10,677 µm² | 10,677 µm² |
 
-The hold logic costs 47.16 ps of WNS and 363,381.25 ps of TNS at TT, and
-181.11 ps of WNS and 582,145.50 ps of TNS at SS.  Area is 3 µm² larger at TT
-and unchanged at SS.  The first paths are `_179051_` -> `_172082_` at TT and
-`_179257_` -> `_172288_` at SS; they are not classified.  Both corners still
-miss the −200 ps rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
+The hold logic's whole-run cost is 47.16 ps of WNS and 363,381.25 ps of TNS
+at TT, and 181.11 ps of WNS and 582,145.50 ps of TNS at SS.  Area is 3 µm²
+larger at TT and unchanged at SS.
+
+Both new first paths are the D-cache read-data mux, not the result-hold
+path.  TT runs from a `riscv_core_pipe` register bit (`_179051_`) to a bit
+of the 64-bit D-cache read-data register (`_172082_`), through the word mux
+that selects `i_block_from_axi_data_cache[254]` (`_103504_` -> `_108498_`).
+SS runs from `_179257_` to `_172288_` through the same mux (`_103687_` ->
+`_108672_`).  The startpoint is a `riscv_core_pipe` bit on the D-cache
+select side; the endpoint is the read-data capture register.  The TT and SS
+attribute netlists (`build/riscv_core_top_e0b_TT_attr.v`,
+`build/e0b_synth_TT_attr.log`, `build/riscv_core_top_e0b_SS_attr.v`,
+`build/e0b_synth_SS_attr.log`) come from `scripts/e0b_synth_TT_attr.ys` and
+`scripts/e0b_synth_SS_attr.ys`; both give the startpoint `src` as
+`riscv_core_pipe.sv:26.1-43.4`.  The gates lose their `src` after ABC, so
+the rest of the cone is read from the flat netlists.  SS is the same cone
+with shifted cell names.
+
+The hold logic is not the first path.  Both corners still miss the −200 ps
+rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
 
 The screen reads the mirror tree and the functional tests read the canonical
 tree, but the `mul_div` hold block is now the same in both.  The changed-file
