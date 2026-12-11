@@ -568,10 +568,11 @@ as well as the sign-fold and booth shift refactor.  Against the
 target-adder-only numbers in that section it adds 70.28 ps at TT and
 44.28 ps at SS.  The E0b screen reads the GF180 mirror tree
 (`c930/asic_gf180mcu/openlane2_rtl/src`); the full-core M test and the
-SoC smoke read `rv64imac/RTL`.  The mirror `riscv_core_mul_div.sv` does
-not have the canonical result-hold logic or the `i_mul_div_stall_ex`
-port, so the timing netlist and the tested netlist differ in that
-block.  This split predates the refactor.
+SoC smoke read `rv64imac/RTL`.  At the time of this run the mirror
+`riscv_core_mul_div.sv` did not have the canonical result-hold logic or
+the `i_mul_div_stall_ex` port, so the timing netlist and the tested
+netlist differed in that block.  The 2026-12-11 addendum closes this
+split.
 
 The TT TNS is 674,664.25 ps better and the SS TNS is 1,269,599.00 ps
 better.  Area is 76 µm² smaller at TT and 77 µm² smaller at SS.  The
@@ -1081,3 +1082,53 @@ comparator were not changed. The branch-target alignment path was no
 longer the critical path in this run; the sign-fold classification
 below makes it the first path again. E0b is not
 a pass, G1 stays closed, and no place and route is authorized.
+
+## 2026-12-11 addendum: mirror result-hold alignment
+
+The GF180 mirror `riscv_core_mul_div.sv` now has the canonical result-hold
+stage and the `i_mul_div_stall_ex` port, and the mirror top connects the port
+to `hu_stall_ex`.  The two `mul_div` files are byte-identical
+(`f2a786fa2c0f1b7681cb7e28e8622bd7518a4e63868915d2d5a0e8805ea22928`).  This
+closes the split recorded in the sign-fold section.
+
+The hold test keeps `en` high and holds `stall_ex` high from issue through
+the hold, then releases after five cycles.  It checks that `done` stays high, `busy`
+stays low, the result stays stable, and a second operation runs after release.
+It passes on both trees: `MUL_DIV_HOLD checks=21 errors=0`
+(`build/e0b_mul_div_hold_mirror.log`, `build/e0b_mul_div_hold_canonical.log`).
+The unit probes pass on both trees: `BOOTH_PREFIX checks=206 errors=0`,
+`BOOTH_SIGNED_PREFIX checks=3 errors=0`, `MUL_DIV_PREFIX checks=295 errors=0`
+(`build/e0b_booth_prefix_check_refactor.log`,
+`build/e0b_booth_prefix_check_refactor_mirror.log`,
+`build/e0b_mul_div_prefix_check_refactor.log`,
+`build/e0b_mul_div_prefix_check_refactor_mirror.log`).  The booth probe now
+waits for `done` to drop before it starts the next operation, so a missed start
+cannot hang the run.  The bench is `probes/tb_e0b_mul_div_hold.sv`;
+`probes/run_e0b_mul_div_hold.sh` compiles and runs it against both trees.
+
+The full-core M test passes at 5452 cycles
+(`c930/build/tb_mul_full_hold.log`, `MUL_EXIT=0`).  The SoC smoke passes both
+GEMM cases and prints `[PASS] timing-change SoC smoke`
+(`c930/build/tb_soc_smoke_hold.log`, `SMOKE_EXIT=0`).
+
+The E0b screen re-ran on the mirror tree with the hold logic
+(`build/e0b_hold_run.log`, `E0B_EXIT=0`):
+
+| Corner | WNS refactor | WNS hold | Change | TNS refactor | TNS hold | Area refactor | Area hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| TT | −624.82 ps | −671.98 ps | −47.16 ps | −2,477,567.50 ps | −2,840,948.75 ps | 10,669 µm² | 10,672 µm² |
+| SS | −1362.41 ps | −1543.52 ps | −181.11 ps | −7,347,224.00 ps | −7,929,369.50 ps | 10,677 µm² | 10,677 µm² |
+
+The hold logic costs 47.16 ps of WNS and 363,381.25 ps of TNS at TT, and
+181.11 ps of WNS and 582,145.50 ps of TNS at SS.  Area is 3 µm² larger at TT
+and unchanged at SS.  The first paths are `_179051_` -> `_172082_` at TT and
+`_179257_` -> `_172288_` at SS; they are not classified.  Both corners still
+miss the −200 ps rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
+
+The screen reads the mirror tree and the functional tests read the canonical
+tree, but the `mul_div` hold block is now the same in both.  The changed-file
+hashes are `f2a786fa2c0f1b7681cb7e28e8622bd7518a4e63868915d2d5a0e8805ea22928`
+for both `mul_div` files, `9a08741a9c5acf897c2b0bd7fe1d4b025394bd34943b9e20d0be3e08ba339e0c`
+for the canonical top, and `8a10add2cdec524115a357481ca6bcf2dd6826fd3f2850f98d240bbde0901a68`
+for the mirror top.  The mirror top connection is checked by E0b synthesis;
+the hold behavior is checked at unit level.
