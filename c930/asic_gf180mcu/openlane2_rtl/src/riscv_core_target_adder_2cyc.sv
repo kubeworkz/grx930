@@ -1,8 +1,8 @@
 // Two-cycle target adder, split across the ID and EX stages.
 //
-// The low 32-bit prefix half adds the PC and immediate while the instruction
+// The low 32-bit adder half adds the PC and immediate while the instruction
 // is in ID.  Its sum, carry and the high-half inputs are registered at the
-// ID/EX edge.  The high 32-bit prefix half then adds them in EX, and the
+// ID/EX edge.  The high 32-bit adder half then adds them in EX, and the
 // resulting target feeds pc_plus_imm in the same EX cycle as the branch
 // comparator.  This removes the full 64-bit carry chain from either stage
 // without adding a branch resolution cycle.
@@ -24,7 +24,7 @@ module riscv_core_target_adder_2cyc (
   logic [31:0] low_sum_q;
   logic        carry_q;
 
-  riscv_core_add32_prefix u_low (
+  riscv_core_add32_radix4 u_low (
     .i_add32_a   (i_id_pc[31:0]),
     .i_add32_b   (i_id_imm[31:0]),
     .i_add32_cin (1'b0),
@@ -32,7 +32,7 @@ module riscv_core_target_adder_2cyc (
     .o_add32_cout(low_carry)
   );
 
-  riscv_core_add32_prefix u_high (
+  riscv_core_add32_radix4 u_high (
     .i_add32_a   (high_a_q),
     .i_add32_b   (high_b_q),
     .i_add32_cin (carry_q),

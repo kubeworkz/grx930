@@ -18,6 +18,8 @@ module riscv_core_mul_div
 );
 
 logic [XLEN-1:0] mul_result;
+logic [XLEN-1:0] mul_result_q;
+logic            mul_done_q;
 logic [XLEN-1:0] div_result;
 logic [XLEN-1:0] fast_result;
 logic [XLEN-1:0] mul_div_result;
@@ -33,6 +35,7 @@ logic out_sel;
 
 logic [XLEN-1:0]   multiplicand;
 logic [XLEN-1:0]   multiplier;
+logic              mul_booth_signed;
 logic [2*XLEN-1:0] product;
 
 logic [XLEN-1:0] dividend;
@@ -68,6 +71,22 @@ always_ff @(posedge i_mul_div_clk, negedge i_mul_div_rstn)
       div_start_d <= div_start;
     end
 
+// Register the multiplier result when the booth finishes.  The result muxes
+// and the EX/MEM pipe then start at a register, so the mul_out cone is split
+// into two shorter paths.  The control FSM sees the delayed done.
+always_ff @(posedge i_mul_div_clk, negedge i_mul_div_rstn)
+  if (!i_mul_div_rstn)
+    begin
+      mul_result_q <= '0;
+      mul_done_q   <= 1'b0;
+    end
+  else
+    begin
+      mul_done_q <= mul_done;
+      if (mul_done)
+        mul_result_q <= mul_result;
+    end
+
 riscv_core_mul_div_ctrl
 #(
   .XLEN(XLEN)
@@ -81,7 +100,7 @@ u_riscv_core_mul_div_ctrl
   .i_mul_div_ctrl_isword(i_mul_div_isword),
   .i_mul_div_ctrl_clk(i_mul_div_clk),
   .i_mul_div_ctrl_rstn(i_mul_div_rstn),
-  .i_mul_div_ctrl_mul_dn(mul_done),
+  .i_mul_div_ctrl_mul_dn(mul_done_q),
   .i_mul_div_ctrl_div_dn(div_done),
   .o_mul_div_ctrl_out_fast(fast_result),
   .o_mul_div_ctrl_mul_start(mul_start),
@@ -105,7 +124,8 @@ u_riscv_core_mul_in
   .i_mul_in_control(i_mul_div_control[1:0]),
   .i_mul_in_isword(i_mul_div_isword),
   .o_mul_in_multiplicand(multiplicand),
-  .o_mul_in_multiplier(multiplier)
+  .o_mul_in_multiplier(multiplier),
+  .o_mul_in_booth_signed(mul_booth_signed)
 );
 
 
@@ -117,6 +137,7 @@ u_riscv_core_booth
 (
   .i_booth_multiplicand(multiplicand),
   .i_booth_multilpier(multiplier),
+  .i_booth_signed(mul_booth_signed),
   .i_booth_en(mul_start_d),
   .i_booth_clk(i_mul_div_clk),
   .i_booth_rstn(i_mul_div_rstn),
@@ -131,10 +152,6 @@ riscv_core_mul_out
 )
 u_riscv_core_mul_out
 (
-  .i_mul_out_srcA_Dsign(srcA_reg[XLEN-1]),
-  .i_mul_out_srcB_Dsign(srcB_reg[XLEN-1]),
-  .i_mul_out_srcA_Wsign(srcA_reg[XLEN/2-1]),
-  .i_mul_out_srcB_Wsign(srcB_reg[XLEN/2-1]),
   .i_mul_out_control(i_mul_div_control[1:0]),
   .i_mul_out_isword(i_mul_div_isword),
   .i_mul_out_product(product),
@@ -197,7 +214,7 @@ riscv_core_mux2x1
 )
 u_riscv_core_mux2x1_mul_div
 (
-  .i_mux2x1_in0 (mul_result)
+  .i_mux2x1_in0 (mul_result_q)
   ,.i_mux2x1_in1(div_result)
   ,.i_mux2x1_sel(mul_div_sel)
   ,.o_mux2x1_out(mul_div_result)

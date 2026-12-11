@@ -54,6 +54,9 @@ module riscv_core_top
 //-------------Local Parameters-------------//
 //-------------IF Intermediate Signals-------------//
 logic [63:0] if_id_pipe_pc;
+logic [63:0] if_id_pipe_imm;
+logic [63:0] if_imm;
+logic [2:0]  if_immsrc;
 logic [63:0] if_pipe_pcf_new;
 logic [63:0] compressed_offset;
 logic [63:0] if_id_pipe_pc_plus_offset;
@@ -408,6 +411,25 @@ u_riscv_core_compressed_decoder
   ,.o_compressed_decoder_illegal_instr(instr_is_illegal_comp)    // flag for illegal instr handling
 );
 
+// pc/imm muxes moved in front of the IF/ID register: the immediate is
+// selected and extended in IF and registered with the pc, so the target
+// adder's low add starts from register outputs, not from the immextend mux.
+riscv_core_main_decoder_top
+u_riscv_core_main_decoder_if
+(
+  .i_instr(c_ext_instr_out)
+  ,.i_main_decoder_if_illegal(instr_is_illegal_comp)
+  ,.o_main_decoder_imsrc(if_immsrc)
+);
+
+riscv_core_immextend
+u_riscv_core_immextend_if
+(
+  .i_immextend_imm     (c_ext_instr_out[31:7])
+  ,.i_immextend_immsrc (if_immsrc)
+  ,.o_immextend_out    (if_imm)
+);
+
 //----------------------------------//
 //------------IF/ID Pipe------------//
 //----------------------------------//
@@ -467,6 +489,20 @@ u_riscv_core_pipe_pc_plus_offset_if_id
   ,.i_pipe_en_n  (hu_stall_id)
   ,.i_pipe_in    (pc_plus_offset_if)
   ,.o_pipe_out   (if_id_pipe_pc_plus_offset)
+);
+
+riscv_core_pipe
+#(
+  .W_PIPE_BUS (64)
+)
+u_riscv_core_pipe_imm_if_id
+(
+  .i_pipe_clk    (i_riscv_core_clk)
+  ,.i_pipe_rst_n (i_riscv_core_rst_n)
+  ,.i_pipe_clr   (hu_flush_id)
+  ,.i_pipe_en_n  (hu_stall_id)
+  ,.i_pipe_in    (if_imm)
+  ,.o_pipe_out   (if_id_pipe_imm)
 );
 
 //----------------------------------//
@@ -1213,7 +1249,7 @@ u_riscv_core_target_adder_2cyc_ex
   ,.i_pipe_clr   (hu_flush_ex)
   ,.i_pipe_en_n  (hu_stall_ex)
   ,.i_id_pc      (if_id_pipe_pc)
-  ,.i_id_imm     (immext_id)
+  ,.i_id_imm     (if_id_pipe_imm)
   ,.o_ex_target  (pc_plus_imm)
 );
 
