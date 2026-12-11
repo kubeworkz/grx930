@@ -2,6 +2,7 @@
 read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_64bit_adder.sv
 read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_alu.sv
 read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_add32_prefix.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_add32_radix4.sv
 read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_target_adder_2cyc.sv
 read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_alu_decoder.sv
 read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_amo_alu.sv
