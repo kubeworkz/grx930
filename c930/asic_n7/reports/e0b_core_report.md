@@ -656,7 +656,7 @@ register.  The earlier claim that the branch-target alignment is no
 longer the limiter is stale for this RTL.  Measure both corners.  The
 2026-12-11 addendum shows the hold run's first paths are in the D-cache
 line-write cone, not the target adder.  The addendum drops lane-31 as
-the limiter; the cut trial does not support it.
+the limiter; the data-side probe names the write-data lane mux instead.
 
 #### Target-adder cut measurement
 
@@ -1149,10 +1149,9 @@ different flop (`_181931_` at TT, `_182137_` at SS, both
 `DFFASRHQNx1`, D `_028081_`), so the path does not reach the read-data
 register.  The earlier "D-cache read-data mux" label is wrong.
 
-The last gates look like a lane-31 enable term: `_102664_`,
-`_102665_` and `_102666_` at TT (`_102844_`, `_102845_` and `_102846_`
-at SS), with `_048331_` driving the `_103504_` OAI32 A3 (`_048490_` at
-SS).  That gate also takes the fill bit
+The last gates are `_102664_`, `_102665_` and `_102666_` at TT
+(`_102844_`, `_102845_` and `_102846_` at SS), with `_048331_` driving
+the `_103504_` OAI32 A3 (`_048490_` at SS).  That gate also takes the fill bit
 `i_block_from_axi_data_cache[254]` (`_049056_` at TT, `_049218_` at SS)
 and the shifted store value (`wr_shifted`).  The cut trial below does
 not support lane-31 as the limiter.  The gates lose their `src` after
@@ -1181,15 +1180,28 @@ the only one with a clear gain on this path, and it is not enough.  The
 compare output arrives at 1547.70 ps at TT and 2319.59 ps at SS; the
 required times are 979.96 and 971.01 ps.  Registering it leaves path
 slack of −567.74 ps and −1348.58 ps, a gain of only 104.24 ps and
-194.94 ps.  It also needs
-a full store-write pipeline stage: 32 enable bits, 256 data bits, the
+194.94 ps.  It also needs a full store-write pipeline stage: 32 enable
+bits, 256 data bits, the
 line index, the fill select, a valid bit and one extra store cycle.
 These are path-only numbers, before any remap.  The cut still misses
 the −200 ps rule, so it is not built.
 
-The cut trial puts the limiter inside this cone but not in the lane-31
-enable logic.  The next step is to probe the data side of the cone (the
-`wr_shifted` and array-mux inputs) before any RTL cut.
+The data-side probe names the limiter.  The late path enters the array
+mux `_103504_` at A3, the net `_048331_` (TT) / `_048490_` (SS), not at
+the byte-enable side.  The A3 cone is the write-data lane mux; the
+line-write data bit on that side is `wr_data_all[254]`.  The path's
+side inputs, read from the attribute netlists and named through the
+probe netlist, give `u_riscv_core_pipe_wd_ex_mem.o_pipe_out[34]` at
+both corners, plus
+`u_riscv_core_dcache_top.dcache_memory.read_data_reg[40]` at TT and
+`read_data_reg[52]` at SS.  The mux's other inputs are address bits 3
+and 4, the flop `_181592_`, and the fill bit
+`i_block_from_axi_data_cache[254]`.  The store-data bit is the same at
+both corners; the read-data bit changes with the corner.  Both are early
+data sources, not the late path: the late path is the address-to-lane
+mux select, so the limiter is the write-data lane mux, not the lane-31
+enable `be_all[31]`.  The cut target is the write-data lane mux, not the
+byte-enable decode.
 
 The probe artifacts are `build/probe/e0b_pipemap.ys`,
 `build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
@@ -1200,7 +1212,9 @@ and `build/probe/make_pipe_probe.js` helpers.  The cut trial artifacts
 are `build/probe/dcache_mem_cut.sv`, `build/probe/run_cut_build.sh`,
 `build/probe/cut_run.log`, `build/probe/cut_TT_attr.v`,
 `build/probe/cut_SS_attr.v`, `build/probe/cut_sta_TT.log` and
-`build/probe/cut_sta_SS.log`.
+`build/probe/cut_sta_SS.log`.  The data-side probe artifacts are
+`build/probe/path_side.py`, `build/probe/side_TT.txt` and
+`build/probe/side_SS.txt`.
 
 The hold logic is not the first path.  Both corners still miss the −200 ps
 rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
