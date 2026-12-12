@@ -68,15 +68,16 @@ env:
   PDK_CACHE_KEY: sky130a-precheck-104d9ccb
   DESIGN_DIR: c930/asic
   RUN_TAG: ci
-  # What the flow needs, measured and recorded in README.md ("SKY130 flow"):
-  # Yosys.JsonHeader alone holds about 12 GiB resident and a 13 GiB box was
-  # killed there; a 30 GiB box completes it and runs on into ABC, whose
-  # strategy pass takes hours on the 2.3 M-cell netlist. Placement, routing,
-  # DRC and LVS follow that. A hosted runner is 4 CPU / 16 GiB and the job
-  # ceiling is 6 h, so it fails the preflight check before it starts.
-  NEED_RAM_GB: '30'
-  NEED_DISK_GB: '40'
-  NEED_MINUTES: '600'
+  # What the full flow needs, not just synthesis. README.md ("SKY130 flow")
+  # records the synthesis half: Yosys.JsonHeader alone holds about 12 GiB and a
+  # 13 GiB box was killed there; a 30 GiB box completes it and runs on into
+  # ABC, whose strategy pass takes hours on the 2.3 M-cell netlist. Place and
+  # route on that netlist is the larger half, so the gate is 64 GiB, 48 h and
+  # room for the run tree. A hosted runner is 4 CPU / 16 GiB / 6 h and fails
+  # at the first line.
+  NEED_RAM_GB: '64'
+  NEED_DISK_GB: '120'
+  NEED_MINUTES: '2880'
 
 jobs:
   runner:
@@ -152,9 +153,9 @@ jobs:
           if [ "$bad" -ne 0 ]; then
             echo "Harden this design on a bigger runner: set the repository variable"
             echo "SKY130_RUNNER to the label of a self-hosted runner with at least"
-            echo "${NEED_RAM_GB} GiB RAM and no 6 h job ceiling (Settings -> Secrets and"
-            echo "variables -> Actions -> Variables). The hosted runner cannot carry it;"
-            echo "see README.md, 'SKY130 flow'."
+            echo "${NEED_RAM_GB} GiB RAM, ${NEED_DISK_GB} GiB free and a ${NEED_MINUTES} min"
+            echo "ceiling (Settings -> Secrets and variables -> Actions -> Variables)."
+            echo "The hosted runner cannot carry it; see README.md, 'SKY130 flow'."
             echo "A bigger runner is not the only blocker: the config has no floorplan"
             echo "yet (MACROS carry no instances placement), so even there the flow stops"
             echo "at floorplan and no GDS is written."
