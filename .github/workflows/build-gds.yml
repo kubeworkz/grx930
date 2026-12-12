@@ -19,10 +19,10 @@
 # engine itself pins in its own pdk_hashes.yaml. Nothing is built from source,
 # and the PDK version is not chosen here.
 #
-# Runner: the sibling job's pattern (sky130-test-chip.yml). A self-hosted runner
-# when the repository variable SKY130_RUNNER names one, hosted otherwise. A
-# hosted runner cannot finish this design, and the preflight step below says so
-# with the numbers before the job spends its six hours finding out.
+  # Runner: the sibling job's pattern (sky130-test-chip.yml). A self-hosted runner
+  # when the repository variable SKY130_RUNNER names one, hosted otherwise. A
+  # hosted runner cannot carry this design, and the preflight step below says so
+  # with the numbers before the job spends its six hours finding out.
 
 name: Build GDS (SKY130)
 
@@ -156,9 +156,6 @@ jobs:
             echo "${NEED_RAM_GB} GiB RAM, ${NEED_DISK_GB} GiB free and a ${NEED_MINUTES} min"
             echo "ceiling (Settings -> Secrets and variables -> Actions -> Variables)."
             echo "The hosted runner cannot carry it; see README.md, 'SKY130 flow'."
-            echo "A bigger runner is not the only blocker: the config has no floorplan"
-            echo "yet (MACROS carry no instances placement), so even there the flow stops"
-            echo "at floorplan and no GDS is written."
             exit 1
           fi
 
@@ -206,12 +203,11 @@ jobs:
       # antenna repair, fill, then Magic DRC and Netgen LVS. Same command as
       # `make pnr`, with the run tag and core count pinned for CI.
       #
-      # The design config does not reach a GDS yet: its MACROS carry no
-      # `instances` placement, so even on a runner that passes the preflight
-      # the flow ends at floorplan (c930/asic/librelane/config.yaml says so).
-      # The job still runs the whole flow, so the day the floorplan is
-      # configured this same job produces the GDS, DRC and LVS; until then the
-      # Report step names the step that stopped it.
+      # The config carries the die size and all 96 SRAM placements, so the
+      # floorplan step has what it needs. No full run has reached a GDS yet:
+      # the last attempt on a big enough box has to show whether place and
+      # route, DRC and LVS complete. The Report step names the step that stops
+      # it, whatever that step turns out to be.
       - name: Run the LibreLane flow
         run: |
           set +e
