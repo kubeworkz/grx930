@@ -656,7 +656,8 @@ register.  The earlier claim that the branch-target alignment is no
 longer the limiter is stale for this RTL.  Measure both corners.  The
 2026-12-11 addendum shows the hold run's first paths are in the D-cache
 line-write cone, not the target adder.  The addendum drops lane-31 as
-the limiter; the data-side probe names the write-data lane mux instead.
+the limiter; the data-side probe names the write-data lane mux at TT and
+read data at SS instead.
 
 #### Target-adder cut measurement
 
@@ -1186,9 +1187,9 @@ line index, the fill select, a valid bit and one extra store cycle.
 These are path-only numbers, before any remap.  The cut still misses
 the −200 ps rule, so it is not built.
 
-The data-side probe names the limiter.  The late path enters the array
+The data-side probe names the limiter.  The store path enters the array
 mux `_103504_` at A3, the net `_048331_` (TT) / `_048490_` (SS), not at
-the byte-enable side.  The A3 cone is the lane-select path into the
+the byte-enable side.  At TT the A3 cone is the lane-select path into the
 mux; the line-write data bit on the A3 side is `wr_data_all[254]`.
 The path's side inputs, read from the attribute netlists and named
 through the probe netlist, give
@@ -1198,9 +1199,14 @@ through the probe netlist, give
 and 4, the flop `_181592_`, and the fill bit
 `i_block_from_axi_data_cache[254]`.  The store-data bit is the same at
 both corners; the read-data bit changes with the corner.  Both are side
-inputs to the early gates, not the A3 path: the late path is the
+inputs to the early gates, not the A3 path; at SS the side input is
+`read_data_reg[52]` and the late path is `read_data_reg[219]`.  At TT the
+late path is the
 address-to-lane select, so the limiter is the lane-select path into the
-write-data mux, not the lane-31 enable `be_all[31]`.
+write-data mux, not the lane-31 enable `be_all[31]`.  At SS, after the
+lane-select path, the late array-write path is the read-data bit
+`u_riscv_core_dcache_top.dcache_memory.read_data_reg[219]`, not the
+lane-select path.
 
 The probe artifacts are `build/probe/e0b_pipemap.ys`,
 `build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
