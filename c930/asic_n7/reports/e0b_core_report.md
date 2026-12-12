@@ -654,8 +654,9 @@ to three; the high add that the TT path uses takes the same structure.
 Alternatively, move the `pc`/`imm` input muxes in front of the IF/ID
 register.  The earlier claim that the branch-target alignment is no
 longer the limiter is stale for this RTL.  Measure both corners.  The
-2026-12-11 addendum shows the hold run's first paths are the D-cache
-byte-lane write-enable cone, not the target adder.
+2026-12-11 addendum shows the hold run's first paths are in the D-cache
+line-write cone, not the target adder.  The addendum drops lane-31 as
+the limiter; the cut trial does not support it.
 
 #### Target-adder cut measurement
 
@@ -1128,18 +1129,17 @@ The hold logic's whole-run cost is 47.16 ps of WNS and 363,381.25 ps of TNS
 at TT, and 181.11 ps of WNS and 582,145.50 ps of TNS at SS.  Area is 3 µm²
 larger at TT and unchanged at SS.
 
-Both new first paths are the D-cache byte-lane write-enable cone, not
-the result-hold path.  A cutmap probe on the current netlist names the
-startpoint at both corners as
-`u_riscv_core_pipe_alu_result_ex_mem.o_pipe_out[0]`: TT `_179051_`, SS
-`_179257_`.  That is the EX/MEM ALU-result bit 0, which is the D-cache
-address bit 0.  The probe sets `probe_reg` after `dfflibmap`; after the
-`probe_reg` lines are removed, the probe netlists are byte-identical to
-the attribute netlists
+Both new first paths are in the D-cache line-write cone, not the
+result-hold path.  A cutmap probe names the startpoint at both corners
+as `u_riscv_core_pipe_alu_result_ex_mem.o_pipe_out[0]`: TT `_179051_`,
+SS `_179257_`.  That is the EX/MEM ALU-result bit 0, which is the
+D-cache address bit 0.  The probe sets `probe_reg` after `dfflibmap`;
+after the `probe_reg` lines are removed, the probe netlists are
+byte-identical to the attribute netlists
 (`build/probe/riscv_core_top_e0b_TT_pipemap_attr.v`,
 `build/probe/riscv_core_top_e0b_SS_pipemap_attr.v`).  The TT and SS
-startpoints have the same D and QN nets (`_025107_`, `_007628_`), so they
-are one RTL bit.
+startpoints have the same D and QN nets (`_025107_`, `_007628_`), so
+they are one RTL bit.
 
 The endpoints `_172082_` (TT) and `_172288_` (SS) are D-cache
 line-array bits that capture line bit 254, not read-data registers.
@@ -1147,28 +1147,60 @@ The endpoint cells are `DFFHQNx1` flops with no reset.  The probe names
 `u_riscv_core_dcache_top.dcache_memory.read_data_reg[254]` as a
 different flop (`_181931_` at TT, `_182137_` at SS, both
 `DFFASRHQNx1`, D `_028081_`), so the path does not reach the read-data
-register.  The path is the lane-31 byte-enable compare: the last gates
-are the carry chain `_102664_`/`_102665_`/`_102666_` at TT
-(`_102844_`/`_102845_`/`_102846_` at SS), and the compare output
-`_048331_` drives the `_103504_` OAI32 A3 (`_048490_` at SS).  That A3
-is the `wr_base + wr_nbytes` compare that feeds `be_all[31]`.  The same
-gate also takes the fill bit `i_block_from_axi_data_cache[254]`
-(`_049056_` at TT, `_049218_` at SS) and the shifted store value
-(`wr_shifted`); they are side inputs, not the path.  The exact D-cache
-signal on the path is the lane-31 byte enable `be_all[31]` from the
-`WRITE_DECODE` block of `riscv_core_dcache_memory.sv`; the gate output is the
-line-write data bit `wr_data_all[254]`, and each endpoint is a
-`DATA_MEM` bit for line bit 254.  The earlier "D-cache read-data mux"
-label is wrong.
+register.  The earlier "D-cache read-data mux" label is wrong.
 
-The gates lose their `src` after ABC, so the rest of the cone is read
-from the flat netlists.  SS is the same cone with shifted cell names.
+The last gates look like a lane-31 enable term: `_102664_`,
+`_102665_` and `_102666_` at TT (`_102844_`, `_102845_` and `_102846_`
+at SS), with `_048331_` driving the `_103504_` OAI32 A3 (`_048490_` at
+SS).  That gate also takes the fill bit
+`i_block_from_axi_data_cache[254]` (`_049056_` at TT, `_049218_` at SS)
+and the shifted store value (`wr_shifted`).  The cut trial below does
+not support lane-31 as the limiter.  The gates lose their `src` after
+ABC, so the cone is read from the flat netlists; SS is the same cone
+with shifted cell names.
+
+The 2026-12-12 cut trial rewrites `wr_base + wr_nbytes` as a 6-bit
+`wr_end` and tests `wr_end[5]` for lane 31.  The rewrite is
+functionally correct: the 32-lane mask matches the old expression for
+every base 0..31, size 1/2/4/8 and lane 0..31.  It was built in a
+scratch copy of the same flow, not in the design RTL
+(`build/probe/dcache_mem_cut.sv`, `build/probe/cut_synth_TT.ys`,
+`build/probe/cut_synth_SS.ys`).  It makes the same cone worse.  WNS is
+−748.97 ps at TT, 77 ps worse than the −671.98 ps baseline, and
+−1591.82 ps at SS, 48 ps worse than −1543.52 ps.  Area is 10,749 µm² at
+TT and 10,755 µm² at SS, 77 and 78 µm² larger.  The first path in that
+build starts at `_180859_` (TT) and `_181099_` (SS); both have the same
+`src` as `_179051_` (`riscv_core_pipe.sv:26.1-43.4`) and the same D/QN
+nets `_025104_`/`_007631_`.  The cut endpoints are `_176145_` (TT) and
+`_176496_` (SS), both `DFFHQNx1` array flops.  That is consistent with
+the same lane-write cone after renumbering.  The enable change does not
+shorten the first path; it makes it worse.
+
+Of the two byte-enable cuts tested, a register at the compare output is
+the only one with a clear gain on this path, and it is not enough.  The
+compare output arrives at 1547.70 ps at TT and 2319.59 ps at SS; the
+required times are 979.96 and 971.01 ps.  Registering it leaves path
+slack of −567.74 ps and −1348.58 ps, a gain of only 104.24 ps and
+194.94 ps.  It also needs
+a full store-write pipeline stage: 32 enable bits, 256 data bits, the
+line index, the fill select, a valid bit and one extra store cycle.
+These are path-only numbers, before any remap.  The cut still misses
+the −200 ps rule, so it is not built.
+
+The cut trial puts the limiter inside this cone but not in the lane-31
+enable logic.  The next step is to probe the data side of the cone (the
+`wr_shifted` and array-mux inputs) before any RTL cut.
+
 The probe artifacts are `build/probe/e0b_pipemap.ys`,
 `build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
 `build/probe/e0b_synth_TT_pipemap_attr.ys`, its log and netlist,
 `build/probe/e0b_synth_SS_pipemap_attr.ys`, its log and netlist, and the
 `build/probe/make_pipe_cutmap.js`, `build/probe/parse_pipe_cutmap.js`
-and `build/probe/make_pipe_probe.js` helpers.
+and `build/probe/make_pipe_probe.js` helpers.  The cut trial artifacts
+are `build/probe/dcache_mem_cut.sv`, `build/probe/run_cut_build.sh`,
+`build/probe/cut_run.log`, `build/probe/cut_TT_attr.v`,
+`build/probe/cut_SS_attr.v`, `build/probe/cut_sta_TT.log` and
+`build/probe/cut_sta_SS.log`.
 
 The hold logic is not the first path.  Both corners still miss the −200 ps
 rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
