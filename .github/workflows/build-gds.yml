@@ -257,8 +257,11 @@ jobs:
           fi
           echo "== flow.log"; tail -80 flow.log || true
 
+      # Nothing to upload when the preflight stopped the job before the flow:
+      # an artifact step that warns "no files found" on every small runner is
+      # noise, not a signal.
       - name: Upload results
-        if: always()
+        if: always() && hashFiles('c930/asic/librelane/runs/**') != ''
         uses: actions/upload-artifact@v4
         with:
           name: grx930-sky130-gds
