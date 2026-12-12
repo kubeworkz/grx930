@@ -36,8 +36,8 @@ assign srcA_srcB_word_sign = {i_div_in_srcA[XLEN/2-1], i_div_in_srcB[XLEN/2-1]};
 assign srcA_comp = ~i_div_in_srcA + 1'b1;
 assign srcB_comp = ~i_div_in_srcB + 1'b1;
 
-assign wsrcA_comp = ~i_div_in_srcA[XLEN/2-1:0] + 1'b1;
-assign wsrcB_comp = ~i_div_in_srcB[XLEN/2-1:0] + 1'b1;
+assign wsrcA_comp = {{(XLEN/2){1'b0}}, ~i_div_in_srcA[XLEN/2-1:0]} + 1'b1;
+assign wsrcB_comp = {{(XLEN/2){1'b0}}, ~i_div_in_srcB[XLEN/2-1:0]} + 1'b1;
 
 always_comb
   begin: instr_proc
@@ -161,7 +161,7 @@ always_comb
             end
           REMW:
             begin
-              case (srcA_srcB_sign)
+              case (srcA_srcB_word_sign)
                 2'b00:
                   begin
                     o_div_in_dividend = i_div_in_srcA[XLEN/2-1:0];

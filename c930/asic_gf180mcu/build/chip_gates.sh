@@ -41,6 +41,13 @@
 #                         has core.filemode=false, so chmod +x here changes
 #                         nothing git records and only a checkout that reads the
 #                         mode finds the fault. (build/script_exec_bit.sh)
+#   doc-dates             no heading or total in doc/GRX930_manufacturing_plan.md or
+#                         doc/GRX930_cost_estimate.md names SKY130 or N28 without
+#                         saying which side of the September 2026 decision it is
+#                         on. An unqualified label reads as a live plan, so the
+#                         sweep that dated them is a gate rather than a habit.
+#                         Seconds, no toolchain: (scripts/check_doc_dates.py, which
+#                         `make check-doc-dates` in c930/ also calls).
 #   drt-driver            the DRT runner hands OpenROAD the driver script it was
 #                         asked for, and both drivers are the ones their images
 #                         accept: the sweep arm's still passes the layer flags,
@@ -108,7 +115,7 @@
 #
 # USAGE
 #
-#   bash c930/asic_gf180mcu/build/chip_gates.sh                     # all eleven
+#   bash c930/asic_gf180mcu/build/chip_gates.sh                     # all twelve
 #   bash c930/asic_gf180mcu/build/chip_gates.sh --list               # names only
 #   bash c930/asic_gf180mcu/build/chip_gates.sh --only mmio-hold     # one of them
 #
@@ -144,6 +151,7 @@ LOGDIR="$ROOT/c930/asic_gf180mcu/build"
 # tb_dcache_mmio_hold` -- is the line itself and not a character class.
 GATES=$(cat <<'EOF'
 script-exec-bit|c930/asic_gf180mcu|bash build/script_exec_bit.sh|pass|OVERALL: PASS|bash git
+doc-dates|c930|python scripts/check_doc_dates.py|pass|DOC DATES: PASS|python
 drt-driver|c930/asic_gf180mcu|bash build/drt_driver_check.sh|pass|OVERALL: PASS|bash
 boot-from-rom|c930/asic_gf180mcu|make sim SIM_PLUSARGS=+NO_PRELOAD|pass|RESULT: PASS|iverilog vvp make
 rom-disabled-control|c930/asic_gf180mcu|make sim SIM_PLUSARGS=+NO_PRELOAD SIM_DEFS=-DROM_DISABLE|fail|RESULT: FAIL|iverilog vvp make

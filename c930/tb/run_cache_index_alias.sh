@@ -27,7 +27,7 @@ for tb in tb_icache_index_alias tb_dcache_index_alias; do
   case "$tb" in
     tb_icache_*) srcs="riscv_core_icache_top.sv riscv_core_icache_controller.sv riscv_core_icache_memory.sv" ;;
     # The dcache top also pulls in the AMO ALU and mux helpers it uses.
-    tb_dcache_*) srcs="riscv_core_dcache_top.sv riscv_core_dcache_controller.sv riscv_core_dcache_memory.sv riscv_core_amo_alu.sv riscv_core_mux3x1.sv riscv_core_mux2x1.sv riscv_core_mux4x1.sv riscv_core_mux_2to1.sv riscv_core_alu.sv riscv_core_64bit_adder.sv" ;;
+    tb_dcache_*) srcs="riscv_core_dcache_top.sv riscv_core_dcache_controller.sv riscv_core_dcache_memory.sv riscv_core_amo_alu.sv riscv_core_mux3x1.sv riscv_core_mux2x1.sv riscv_core_mux4x1.sv riscv_core_mux_2to1.sv riscv_core_alu.sv riscv_core_add65_prefix.sv riscv_core_64bit_adder.sv" ;;
   esac
   list=""
   for f in $srcs; do

@@ -54,6 +54,9 @@ module riscv_core_top
 //-------------Local Parameters-------------//
 //-------------IF Intermediate Signals-------------//
 logic [63:0] if_id_pipe_pc;
+logic [63:0] if_id_pipe_imm;
+logic [63:0] if_imm;
+logic [2:0]  if_immsrc;
 logic [63:0] if_pipe_pcf_new;
 logic [63:0] compressed_offset;
 logic [63:0] if_id_pipe_pc_plus_offset;
@@ -211,7 +214,6 @@ logic [1:0]  csr_op_ex;
 logic [63:0] csr_src_ex;
 logic        mret_ex;
 logic        sret_ex;
-logic        instr_addr_miss_ex;
 logic        csr_wen_ex;
 
 //---MEMORY STAGE---//
@@ -249,6 +251,11 @@ logic [31:0] csr_instr_stg1;
 logic [31:0] csr_instr;
 logic        csr_wen_wb;
 logic        csr_store_fault;
+// A return (mret/sret) in flight, older than the instructions behind it.
+// The CSR unit uses these to keep a younger exception from preempting
+// the return's PC redirect (see its pending-exception gate).
+wire csr_return_exe = mret_ex | sret_ex;
+wire csr_return_mem = mret_mem | sret_mem;
 
 //----------------------------------//
 //-------------IF Stage-------------//
@@ -404,6 +411,25 @@ u_riscv_core_compressed_decoder
   ,.o_compressed_decoder_illegal_instr(instr_is_illegal_comp)    // flag for illegal instr handling
 );
 
+// pc/imm muxes moved in front of the IF/ID register: the immediate is
+// selected and extended in IF and registered with the pc, so the target
+// adder's low add starts from register outputs, not from the immextend mux.
+riscv_core_main_decoder_top
+u_riscv_core_main_decoder_if
+(
+  .i_instr(c_ext_instr_out)
+  ,.i_main_decoder_if_illegal(instr_is_illegal_comp)
+  ,.o_main_decoder_imsrc(if_immsrc)
+);
+
+riscv_core_immextend
+u_riscv_core_immextend_if
+(
+  .i_immextend_imm     (c_ext_instr_out[31:7])
+  ,.i_immextend_immsrc (if_immsrc)
+  ,.o_immextend_out    (if_imm)
+);
+
 //----------------------------------//
 //------------IF/ID Pipe------------//
 //----------------------------------//
@@ -463,6 +489,20 @@ u_riscv_core_pipe_pc_plus_offset_if_id
   ,.i_pipe_en_n  (hu_stall_id)
   ,.i_pipe_in    (pc_plus_offset_if)
   ,.o_pipe_out   (if_id_pipe_pc_plus_offset)
+);
+
+riscv_core_pipe
+#(
+  .W_PIPE_BUS (64)
+)
+u_riscv_core_pipe_imm_if_id
+(
+  .i_pipe_clk    (i_riscv_core_clk)
+  ,.i_pipe_rst_n (i_riscv_core_rst_n)
+  ,.i_pipe_clr   (hu_flush_id)
+  ,.i_pipe_en_n  (hu_stall_id)
+  ,.i_pipe_in    (if_imm)
+  ,.o_pipe_out   (if_id_pipe_imm)
 );
 
 //----------------------------------//
@@ -1186,9 +1226,7 @@ u_riscv_core_branch_unit
   ,.i_branch_unit_srcB   (src_b_out)
   ,.i_branch_unit_funct3 (id_ex_pipe_funct3)
   ,.o_branch_unit_istaken(istaken_ex)
-  ,.i_branch_unit_targetPC(mux_to_stg2[1:0])
   ,.i_branch_unit_enable(id_ex_pipe_branch)
-  ,.o_branch_unit_addr_mismatch(instr_addr_miss_ex) ////////////////for CSR direct
 );
 
 riscv_core_pcsrc 
@@ -1200,15 +1238,19 @@ u_riscv_core_pcsrc
   ,.o_pcsrc_pcsrc_ex (pcsrc_ex)
 );
 
-riscv_core_64bit_adder
-#(
-  .XLEN (64)
-)
-u_riscv_core_64bit_adder_target_pc_ex
+// Two-cycle target adder: the low half runs in ID and the registered carry
+// and high half complete in EX.  pc_plus_imm is still available when the
+// branch comparator resolves, so pcsrc_ex and the PC mux keep their timing.
+riscv_core_target_adder_2cyc
+u_riscv_core_target_adder_2cyc_ex
 (
-  .i_64bit_adder_srcA   (id_ex_pipe_pc)
-  ,.i_64bit_adder_srcB  (id_ex_pipe_imm)
-  ,.o_64bit_adder_result(pc_plus_imm)
+  .i_clk        (i_riscv_core_clk)
+  ,.i_rst_n      (i_riscv_core_rst_n)
+  ,.i_pipe_clr   (hu_flush_ex)
+  ,.i_pipe_en_n  (hu_stall_ex)
+  ,.i_id_pc      (if_id_pipe_pc)
+  ,.i_id_imm     (if_id_pipe_imm)
+  ,.o_ex_target  (pc_plus_imm)
 );
 
 riscv_core_mux2x1
@@ -1613,13 +1655,22 @@ u_riscv_core_dcache_top
     // gate it through (the decoder leaves memwrite=0 for A-extension ops).
     ,.i_data_from_core((ex_mem_pipe_memwrite || mem_main_decoder_amo || mem_main_decoder_sc) ? ex_mem_pipe_wd : 64'h0)
     ,.i_addr_from_core(ex_mem_pipe_alu_result)
-    ,.i_read(mem_cahce_read)
-    ,.i_write(ex_mem_pipe_memwrite)
+    // A flush (fault, trap entry, or mret in WB) drops the instruction in MEM
+    // but the decoder's read/write still reaches the D-cache: after the second
+    // GEMM's handler the mret cycle issued a fill for 0x000493E3 -- the stale
+    // MEM ALU result, not any live address: bit 18 is set and the low half
+    // does not match the completion page (0x9E08), so the crossbar decodes it
+    // as unmapped and never answers.  Suppress the access on the same cycle
+    // the flush retires it.  The A-extension inputs dispatch an access from
+    // IDLE as well, so a flushed AMO/LR/SC at the same stale address is
+    // gated too (i_amo_op only selects the operation and cannot start one).
+    ,.i_read(mem_cahce_read & ~csr_mem_flush)
+    ,.i_write(ex_mem_pipe_memwrite & ~csr_mem_flush)
     ,.i_size(ex_mem_pipe_size)
     ,.i_amo_op(mem_main_decoder_amo_op)
-    ,.i_amo(mem_main_decoder_amo)
-    ,.i_lr(mem_main_decoder_lr)
-    ,.i_sc(mem_main_decoder_sc)
+    ,.i_amo(mem_main_decoder_amo & ~csr_mem_flush)
+    ,.i_lr(mem_main_decoder_lr & ~csr_mem_flush)
+    ,.i_sc(mem_main_decoder_sc & ~csr_mem_flush)
     ,.o_stall(d_chache_stall)
     ,.o_data_to_core(read_data_mem)
     ,.o_store_fault(store_fault)
@@ -1890,6 +1941,8 @@ u_riscv_core_csr_unit
     //external interrupts
   ,.i_csr_unit_mexternal(i_riscv_core_external_interrupt_m)
   ,.i_csr_unit_sexternal(i_riscv_core_external_interrupt_s)
+    //a taken branch/jump in EX squashes the instruction in ID
+  ,.i_csr_unit_redirect_exe(pcsrc_ex)
   ,.o_csr_unit_ack(o_riscv_core_ack)
     //CSR instructions signals      
   ,.i_csr_unit_csr_wen(csr_wen_wb)
@@ -1905,13 +1958,15 @@ u_riscv_core_csr_unit
   ,.o_csr_unit_mux1(pc_cntrl_wb)
     //machine mode instructions
   ,.i_csr_unit_mret_wb(mret_wb)
+  ,.i_csr_unit_return_exe(csr_return_exe)
+  ,.i_csr_unit_return_mem(csr_return_mem)
   ,.i_csr_unit_ecall(ecall_id)
   ,.i_csr_unit_ebreak(ebreak_id)
   ,.i_csr_unit_sret(sret_wb)
     //exception signals
   ,.i_csr_unit_illegal_instr_id(illegal_input_to_csr)
   ,.i_csr_unit_illegal_instr_exe(1'b0)//still there's some editing here
-  ,.i_csr_unit_instr_addr_misaligned(instr_addr_miss_ex)
+  ,.i_csr_unit_instr_addr_misaligned(1'b0)
   ,.i_csr_unit_lw_access_fault(load_fault)
   ,.i_csr_unit_sw_access_fault(csr_store_fault)
     //flush signals

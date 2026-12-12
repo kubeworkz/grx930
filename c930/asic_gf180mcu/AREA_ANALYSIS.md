@@ -58,6 +58,11 @@ The GRX930 test chip is smaller than all Run 1 designs because we stripped it do
 
 **Per-die cost**: $8.00 (standard) / $7.00 (early bird)
 
+> **The early-bird tier has closed.** Its window ended with Run 3, whose
+> full-size slots are sold out, so the **$8,000 standard** price is the one that
+> applies and **$8.00 per die** follows from it. The $7,000 line stays as the
+> Run 3 record, not as a live option.
+
 ### Timeline
 
 - **Purchase deadline**: 9 December 2026

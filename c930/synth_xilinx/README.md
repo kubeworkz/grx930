@@ -2,6 +2,10 @@
 
 This directory contains the Vivado project flow for synthesizing the C930 SoC.
 
+**Status:** FPGA validation is the current build. The first-silicon vehicle is the
+GF180MCU test chip in [`../asic_gf180mcu`](../asic_gf180mcu); SKY130 is the recorded
+September 2026 option, not the path being built.
+
 > **Target, as of the 2026-12-03 rebuild: Nexys Video (`xc7a200tsbg484-1`).**
 > `create_project.tcl` builds the board's own part, **`XC7A200T-1SBG484C`**
 > (`xc7a200tsbg484-1` in Vivado's naming, device `7a200t-sbg484`), and adds
@@ -11,11 +15,27 @@ This directory contains the Vivado project flow for synthesizing the C930 SoC.
 > was too small for the full NPU+DMA+64-bit-AXI design (~32K LUTs); the -100T
 > (63.4K LUTs) fitted at 52%, and the -200T fits at 89% LUTs / 98% slices.
 >
-> **Vivado only licences here against MAC `00:15:5d:c5:ac:f9`,** which the
+> **Vivado only licences here against the MAC the active licence is nodelocked
+> to (`00:15:5d:56:1f:89` for the current Enterprise licence),** which the
 > Hyper-V vSwitch blackholes, so WSL has no network while it runs — including
-> the CI runner in this VM. `heal_mac.sh` sets it, and the MAC, address and
-> default route have to be put back afterwards. There is no WebPACK fallback:
-> the licence file is the only one, and Vivado will not launch without it.
+> the CI runner in this VM. `heal_mac.sh`, `fix-wsl-mac.sh` and
+> `mac_watchdog.sh` read that MAC out of the licence itself rather than
+> hard-coding it, and the MAC, address and default route have to be put back
+> afterwards. There is no WebPACK fallback. Three copies exist but only one is
+> usable: the December Enterprise file at `~/.Xilinx/Xilinx.lic`. The repo-root
+> `Xilinx.lic` and root's renamed `Xilinx.lic.stale-00155dc5acf9` are the same
+> August WebPACK/Basic licence (identical sha256), and every Vivado feature it
+> grants -- `Vivado_Basic_Package`, `Vivado_Synthesis`, `Vivado_Implementation`,
+> `Vivado_Simulation` -- is nodelocked to `00155dc5acf9` = `00:15:5d:c5:ac:f9`,
+> a MAC this VM no longer has on any interface (`eth0` and `dummy0` carry
+> `00:15:5d:56:1f:89`; `docker0` is unrelated), so FlexNet rejects them on
+> hostid. Only its `ISE_WebPACK` increment is `HOSTID=ANY`, and that grants
+> ISE, not Vivado. Nor would they cover what this flow consumes even if the
+> hostid matched: the `-200T` runs are licensed by `Vivado_Enterprise_Package`
+> -- Vivado logs "A valid Vivado Design Suite ENTERPRISE license has been
+> detected ... expire on 02-feb-2027" and then "Got license for feature
+> 'Synthesis' and/or device 'xc7a200t'". Without the Enterprise file Vivado
+> refuses to launch, and the 200T does not build.
 
 ## Why Artix-7?
 
@@ -239,7 +259,11 @@ and are now baked into the machine:
 3. **MAC pinning** -- WSL2 regenerates virtual NIC MACs on every boot, which
    silently invalidates the nodelocked license. `/etc/wsl.conf` runs
    `/usr/local/bin/fix-wsl-mac.sh` at boot to re-pin `eth0` to the licensed MAC
-   (`00:15:5d:c5:ac:f9`).
+   (tracked here as `synth_xilinx/fix-wsl-mac.sh`). That MAC is read from the
+   licence's `HOSTID` (`mac_from_license.sh`), not hard-coded, so it follows a
+   licence renewal. Currently `00:15:5d:56:1f:89`; the old constant
+   `00:15:5d:c5:ac:f9` belongs to the superseded August licence -- see
+   [Why the licence files disagree](#why-the-licence-files-disagree).
 4. **Memory** -- this machine has 7.7 GB RAM; `~/.wslconfig` had
    `memory=8GB` which exhausted the machine and wedged the VM mid-synthesis.
    Now `memory=5GB` + `swap=10GB`.
@@ -247,6 +271,129 @@ and are now baked into the machine:
    and can wedge under I/O + memory pressure. The flow is copied to
    `~/vivado_work` (WSL ext4) and driven by `run_impl_native.sh`;
    `run_impl_wsl.sh` is the /mnt/c variant. `-jobs 2` keeps peak memory low.
+
+### Deploying the licence/MAC scripts
+
+The scheduled task `\grx930_build_retry` runs `retry_task.cmd` from
+**`C:\Users\kubew\grx930-build`**, which is a *linked git worktree* of this
+repository (`.git` there is a file pointing at `.git/worktrees/grx930-build`),
+checked out on branch `l2-bram`. A fix committed here therefore changes
+nothing there -- a stale tree there is what kept healing `eth0` to the August
+hostid after the constant had been fixed here.
+
+Because it is a worktree, the sync is git rather than `cp`:
+
+```
+bash c930/synth_xilinx/sync_deployed.sh --check   # git diff -- report drift, change nothing
+bash c930/synth_xilinx/sync_deployed.sh           # path-scoped git checkout into the worktree
+```
+
+The checkout is scoped by **pathspec, not a file list**, at this checkout's
+HEAD, so it cannot deliver an uncommitted file and a newly added script is
+picked up without editing the tool. A sync moves exactly the files matching,
+in `c930/synth_xilinx`:
+
+- `*mac*.sh` -- `heal_mac.sh`, `mac_watchdog.sh`, `mac_from_license.sh`,
+  `fix-wsl-mac.sh`, `check_mac_pinning.sh`
+- `*retry*` -- `run_full_wsl_retry.sh`
+- `*.cmd` -- `retry_task.cmd`
+
+Seven files are in scope on this machine (six differ right now, `retry_task.cmd`
+having already been copied by hand). A sync also restores executable mode bits
+that a `cp` drops -- the hand copy left three of them `100644` against
+`100755` in the commit. It does **not** touch the `Makefile`, this
+README, the Tcl flows (`.tcl`), constraints (`.xdc`), `synth_xilinx.ys`,
+`tb_xsim.sv`, `sync_deployed.sh` itself, or `run_impl_wsl.sh` -- that last one
+only carries a corrected hostid in an error message, so it stays out of scope.
+That distinction matters because `l2-bram` trails this branch: the whole
+directory is ~35 files apart, the automation scripts are seven.
+
+A sync leaves those files **staged but uncommitted** in the worktree, so a
+`git reset` there would throw them away. On this machine they were committed to
+`l2-bram` as `fc7407a`, which is what makes the scheduled task run content it
+cannot quietly lose.
+
+Joining the two branches is a **real merge, not a fast-forward**: `l2-bram` now
+carries `fc7407a` of its own, so `merge --ff-only` no longer applies. Nor do the
+MAC commits cherry-pick -- their README context is 505 commits newer than this
+tree, and the first one conflicts. What remains is:
+
+```
+git -C ../grx930-build merge <branch>
+```
+
+The merge base is `e669c27`, so that merge brings the same 965 files a
+fast-forward would have -- 711 of them design, RTL and flow outside this
+directory. That is a decision about what the scheduled build synthesises, not a
+sync detail. The scripts themselves merge without conflict: `l2-bram`'s copies
+of the eight files in `fc7407a` are now identical to the branch's, content and
+mode alike (`9f16498` aligned the last execute bit on `run_impl_wsl.sh`), so
+that merge is content-neutral for them.
+
+`check_mac_pinning.sh` runs both guards -- no hard-coded licensed MAC, and no
+drift between the checkout and the worktree (delegated to
+`sync_deployed.sh --check`) -- and is the one to run before trusting the
+automation:
+
+```
+bash c930/synth_xilinx/check_mac_pinning.sh
+```
+
+It also runs without being remembered: `make -C c930 check-mac-pinning` invokes
+it by hand, and `run_full_wsl_retry.sh` runs it as a **pre-flight on every
+tick**, ahead of the "already complete" early exit, so `retry.log` always
+records the verdict rather than only the ticks that reach a launch. A failure
+stops **only a tick that would otherwise build**: there it logs `PRE-FLIGHT
+FAILED` and exits non-zero rather than build from a stale worktree or a
+hard-coded MAC. When the routed checkpoint is already present the drift is
+logged and the tick still exits 0 -- nothing those scripts describe can affect
+a finished bitstream, and a task that fails every five minutes for it is noise
+rather than a signal. The pre-flight calls this checkout's copy with the
+worktree as its argument, because run from inside the worktree the guard would
+compare the tree with itself.
+
+### Why the licence files disagree
+
+More than one copy of the licence exists on this machine and they name
+different hostids, which is what made a WSL restart plus `heal_mac.sh` break
+Vivado licensing:
+
+| File | Generated | Product | HOSTID |
+|---|---|---|---|
+| `Xilinx.lic` (repo root) | 2026-08-20/21 | Vivado WebPACK/Basic | `00155dc5acf9` = `00:15:5d:c5:ac:f9` |
+| `/root/.Xilinx/Xilinx.lic.stale-00155dc5acf9` | 2026-08-20/21 | byte-identical copy of the repo file | `00155dc5acf9` = `00:15:5d:c5:ac:f9` |
+| `~/.Xilinx/Xilinx.lic` | 2026-12-03 | Vivado Enterprise + ML Enterprise | `00155d561f89` = `00:15:5d:56:1f:89` |
+
+The root copy was generated off the MAC WSL happened to have in August, when
+the flow only needed WebPACK. The `xc7a200t` work needs an Enterprise licence,
+so a new one was generated on 2026-12-03 — off whatever MAC that VM boot drew,
+which WSL2 randomises per boot. Vivado loads `~/.Xilinx/Xilinx.lic` (nothing
+sets `XILINXD_LICENSE_FILE` in this shell), so **the December file is the
+active one** and the August hostid is dead weight. The scripts still pinned the
+August MAC, so `heal_mac.sh` dutifully set a hostid Vivado no longer accepts and
+the next launch failed with "a valid license was not found".
+
+Hence the derivation: `mac_from_license.sh` reads the `HOSTID` out of the file
+Vivado will use (`XILINXD_LICENSE_FILE` if set, else `~/.Xilinx/Xilinx.lic`,
+including the real users' homes when the caller is root) and the scripts pin
+that. The hard-coded value survives only as a fallback for an unreadable
+licence. When the Enterprise licence expires on 02-feb-2027 and is replaced,
+re-running `heal_mac.sh` picks up the new MAC with no script edits.
+
+**Root had a second copy** at `/root/.Xilinx/Xilinx.lic` (2026-09-16, sha256
+`9d81b8eb…`, identical to the repo-root August file). It is invisible to a
+normal user, and while the helper searched `$HOME` before the real users'
+homes, a root-run `heal_mac.sh` picked it and restored the dead August MAC —
+that is why the first run after the fix still healed to
+`00:15:5d:c5:ac:f9`. On 2026-12-06 it was renamed to
+`Xilinx.lic.stale-00155dc5acf9` rather than deleted: it is a valid backup of
+the August WebPACK licence and costs nothing to keep, but that name is not one
+FlexNet loads, and the search order now reads `/home/*` before `$HOME`, so
+neither the helper nor Vivado can select it. A root-run Vivado would now fail
+with a missing licence instead of silently using a dead hostid — the loud
+failure is preferable, since Vivado is always launched as the normal user here.
+If you ever re-run Vivado as root, use the active licence explicitly:
+`XILINXD_LICENSE_FILE=/home/kubew/.Xilinx/Xilinx.lic vivado …`.
 
 ## Vivado P&R (for definitive Fmax)
 

@@ -564,6 +564,10 @@ static void test_u5(void)
           d->bulk_start == GRX_BULK_START && d->bulk_end == GRX_BULK_END);
     check("U5: the completion page is 0x9E00, version 1",
           d->comp_page == GRX_COMP_ADDR && d->comp_version == GRX_COMP_VERSION);
+    check("U5: A/B/C are the firmware's fixed buffers",
+          d->words[GRX_DESC_W_A] == FW_GEMM_A &&
+          d->words[GRX_DESC_W_B] == FW_GEMM_B &&
+          d->words[GRX_DESC_W_C] == FW_GEMM_C);
     check("U5: the tile limits are flagged as real",
           (d->flags & GRX_DESC_FLAG_TILE_LIMITS) != 0u);
 

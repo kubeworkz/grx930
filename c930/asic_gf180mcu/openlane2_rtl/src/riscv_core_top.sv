@@ -54,6 +54,9 @@ module riscv_core_top
 //-------------Local Parameters-------------//
 //-------------IF Intermediate Signals-------------//
 logic [63:0] if_id_pipe_pc;
+logic [63:0] if_id_pipe_imm;
+logic [63:0] if_imm;
+logic [2:0]  if_immsrc;
 logic [63:0] if_pipe_pcf_new;
 logic [63:0] compressed_offset;
 logic [63:0] if_id_pipe_pc_plus_offset;
@@ -211,7 +214,6 @@ logic [1:0]  csr_op_ex;
 logic [63:0] csr_src_ex;
 logic        mret_ex;
 logic        sret_ex;
-logic        instr_addr_miss_ex;
 logic        csr_wen_ex;
 
 //---MEMORY STAGE---//
@@ -404,6 +406,25 @@ u_riscv_core_compressed_decoder
   ,.o_compressed_decoder_illegal_instr(instr_is_illegal_comp)    // flag for illegal instr handling
 );
 
+// pc/imm muxes moved in front of the IF/ID register: the immediate is
+// selected and extended in IF and registered with the pc, so the target
+// adder's low add starts from register outputs, not from the immextend mux.
+riscv_core_main_decoder_top
+u_riscv_core_main_decoder_if
+(
+  .i_instr(c_ext_instr_out)
+  ,.i_main_decoder_if_illegal(instr_is_illegal_comp)
+  ,.o_main_decoder_imsrc(if_immsrc)
+);
+
+riscv_core_immextend
+u_riscv_core_immextend_if
+(
+  .i_immextend_imm     (c_ext_instr_out[31:7])
+  ,.i_immextend_immsrc (if_immsrc)
+  ,.o_immextend_out    (if_imm)
+);
+
 //----------------------------------//
 //------------IF/ID Pipe------------//
 //----------------------------------//
@@ -463,6 +484,20 @@ u_riscv_core_pipe_pc_plus_offset_if_id
   ,.i_pipe_en_n  (hu_stall_id)
   ,.i_pipe_in    (pc_plus_offset_if)
   ,.o_pipe_out   (if_id_pipe_pc_plus_offset)
+);
+
+riscv_core_pipe
+#(
+  .W_PIPE_BUS (64)
+)
+u_riscv_core_pipe_imm_if_id
+(
+  .i_pipe_clk    (i_riscv_core_clk)
+  ,.i_pipe_rst_n (i_riscv_core_rst_n)
+  ,.i_pipe_clr   (hu_flush_id)
+  ,.i_pipe_en_n  (hu_stall_id)
+  ,.i_pipe_in    (if_imm)
+  ,.o_pipe_out   (if_id_pipe_imm)
 );
 
 //----------------------------------//
@@ -1156,6 +1191,7 @@ u_riscv_core_mul_div
   // the operands settle via the WB->EX forward on the release cycle. (During
   // the load-use stall the id_ex pipe is a bubble, so no M/D issues there.)
   ,.i_mul_div_en         (id_ex_pipe_im_sel) // is_MulE
+  ,.i_mul_div_stall_ex   (hu_stall_ex)
   ,.o_mul_div_result     (m_ext_res)
   ,.o_mul_div_busy       (m_ext_busy)
   ,.o_mul_div_done       (m_ext_done)
@@ -1185,9 +1221,7 @@ u_riscv_core_branch_unit
   ,.i_branch_unit_srcB   (src_b_out)
   ,.i_branch_unit_funct3 (id_ex_pipe_funct3)
   ,.o_branch_unit_istaken(istaken_ex)
-  ,.i_branch_unit_targetPC(mux_to_stg2[1:0])
   ,.i_branch_unit_enable(id_ex_pipe_branch)
-  ,.o_branch_unit_addr_mismatch(instr_addr_miss_ex) ////////////////for CSR direct
 );
 
 riscv_core_pcsrc 
@@ -1199,15 +1233,19 @@ u_riscv_core_pcsrc
   ,.o_pcsrc_pcsrc_ex (pcsrc_ex)
 );
 
-riscv_core_64bit_adder
-#(
-  .XLEN (64)
-)
-u_riscv_core_64bit_adder_target_pc_ex
+// Two-cycle target adder: the low half runs in ID and the registered carry
+// and high half complete in EX.  pc_plus_imm is still available when the
+// branch comparator resolves, so pcsrc_ex and the PC mux keep their timing.
+riscv_core_target_adder_2cyc
+u_riscv_core_target_adder_2cyc_ex
 (
-  .i_64bit_adder_srcA   (id_ex_pipe_pc)
-  ,.i_64bit_adder_srcB  (id_ex_pipe_imm)
-  ,.o_64bit_adder_result(pc_plus_imm)
+  .i_clk        (i_riscv_core_clk)
+  ,.i_rst_n      (i_riscv_core_rst_n)
+  ,.i_pipe_clr   (hu_flush_ex)
+  ,.i_pipe_en_n  (hu_stall_ex)
+  ,.i_id_pc      (if_id_pipe_pc)
+  ,.i_id_imm     (if_id_pipe_imm)
+  ,.o_ex_target  (pc_plus_imm)
 );
 
 riscv_core_mux2x1
@@ -1910,7 +1948,7 @@ u_riscv_core_csr_unit
     //exception signals
   ,.i_csr_unit_illegal_instr_id(illegal_input_to_csr)
   ,.i_csr_unit_illegal_instr_exe(1'b0)//still there's some editing here
-  ,.i_csr_unit_instr_addr_misaligned(instr_addr_miss_ex)
+  ,.i_csr_unit_instr_addr_misaligned(1'b0)
   ,.i_csr_unit_lw_access_fault(load_fault)
   ,.i_csr_unit_sw_access_fault(csr_store_fault)
     //flush signals

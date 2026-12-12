@@ -8,7 +8,7 @@
 
 ## Executive Summary
 
-The GRX930 NPU has been verified end-to-end over UART on the Verilated single-core SoC. A 18-case shape/precision sweep covering INT8, INT16, FP16, BF16, and INT4 across 10 different M×N×K shapes passes with 100% correctness. Three RTL bugs were found and fixed during this verification. The design is ready for FPGA prototyping on the Arty A7-200T and for the grxcp team's Phase 7 integration.
+The GRX930 NPU has been verified end-to-end over UART on the Verilated single-core SoC. A 18-case shape/precision sweep covering INT8, INT16, FP16, BF16, and INT4 across 10 different M×N×K shapes passes with 100% correctness. Three RTL bugs were found and fixed during this verification. The design is ready for FPGA prototyping on the Nexys Video and for the grxcp team's Phase 7 integration.
 
 ---
 
@@ -106,7 +106,7 @@ All tests run on the Verilated GRX930 SoC (single-core, 64 KB DDR, 100 MHz clock
 | L2 cache | ✅ Complete | Multi-line invalidation fixed |
 | UART | ✅ Complete | 115200 baud, TX/RX |
 | DDR model | ✅ Complete | 64 KB byte-addressable |
-| Multi-core (×4) | ⚠️ Partial | CPU1-3 instantiate, parking loop verified |
+| Multi-core (×4) | ⚠️ Partial | 4 cores instantiate in the routed 120,013-LUT build; CPU1 boot/poll verified (Test 9); 4-core coherency testing (L2 invalidation validated single-core; no MESI directory) still pending |
 
 ### 3.2 Verification Coverage
 
@@ -125,7 +125,7 @@ All tests run on the Verilated GRX930 SoC (single-core, 64 KB DDR, 100 MHz clock
 |------|--------|------------|
 | 64 KB DDR model | Cannot run large GEMM (K>16 for INT8) | Real chip has external DDR |
 | Single-core simulation | No multi-core coherency testing | grxcp team handles multi-core |
-| No FPGA bitstream yet | Cannot validate timing at speed | Arty A7-200T available |
+| No FPGA bitstream yet | Cannot validate timing at speed | Nexys Video available |
 | INT4 nibble ordering | DMA-specific, verified in TB | Documented in sweep TB |
 
 ---
@@ -142,7 +142,7 @@ All tests run on the Verilated GRX930 SoC (single-core, 64 KB DDR, 100 MHz clock
 ### 4.2 Gap 2: FPGA Timing Closure
 
 **Status:** ⚠️ No FPGA bitstream generated
-**What's needed:** Vivado synthesis + P&R on Arty A7-200T to confirm Fmax ≥ 100 MHz
+**What's needed:** Vivado synthesis + P&R on the Nexys Video to confirm Fmax ≥ 100 MHz
 **Risk:** Low — previous 4×4 design hit 513 MHz on Artix-7 200T; 8×8 adds ~4× logic but DSP48 inference should compensate
 **Owner:** GRX930 team
 
@@ -177,7 +177,7 @@ All tests run on the Verilated GRX930 SoC (single-core, 64 KB DDR, 100 MHz clock
 
 ## 6. Recommendations
 
-1. **Proceed to FPGA prototyping** — the 18/18 sweep gives confidence for Arty A7-200T bitstream
+1. **Proceed to FPGA prototyping** — the 18/18 sweep gives confidence for a Nexys Video bitstream
 2. **Run multi-tile GEMM** — extend sweep to K=64/128/256 to stress DMA prefetch
 3. **Synthesize for 28nm** — get gate count and timing for the tapeout plan
 4. **Integrate with grxcp** — the compressed decoder and L2 fixes are ready for Phase 7

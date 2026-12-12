@@ -1,0 +1,49 @@
+# E0: riscv_core_top from the tapeout tree, 4/4 cache index widths, TT corner, ABC delay target 1000 ps
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_64bit_adder.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_alu.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_add32_prefix.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_add32_radix4.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_target_adder_2cyc.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_alu_decoder.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_amo_alu.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_booth.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_branch_unit.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_compressed_decoder.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_csr_control_signals.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_csr_unit.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_dcache_controller.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_dcache_memory.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_dcache_top.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_div_in.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_div_out.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_hazard_unit.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_icache_controller.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_icache_memory.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_icache_top.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_immextend.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_ldextend.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_main_decoder.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_main_decoder_top.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mul_div.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mul_div_ctrl.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mul_in.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mul_out.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mux2x1.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mux3x1.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mux4x1.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_mux_2to1.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_non_restoring.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_add65_prefix.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_pcsrc.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_pipe.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_rf.sv
+read_verilog -sv /work/c930/asic_gf180mcu/openlane2_rtl/src/riscv_core_top.sv
+hierarchy -top riscv_core_top -chparam ICACHE_INDEX_WIDTH 4 -chparam DCACHE_INDEX_WIDTH 4 -check
+synth -top riscv_core_top -flatten
+dfflibmap -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib
+abc -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_AO_RVT_TT_nldm_211120.lib.gz -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_OA_RVT_TT_nldm_211120.lib.gz -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_SIMPLE_RVT_TT_nldm_211120.lib.gz -constr /work/c930/asic_n7/constraints/abc.constr -D 1000
+clean
+stat -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_AO_RVT_TT_nldm_211120.lib.gz -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_OA_RVT_TT_nldm_211120.lib.gz -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib -liberty /work/c930/asic_n7/asap7/lib/NLDM/asap7sc7p5t_SIMPLE_RVT_TT_nldm_211120.lib.gz
+rename -hide
+write_verilog build/riscv_core_top_e0b_TT_attr.v
+write_json build/riscv_core_top_e0b_TT.json

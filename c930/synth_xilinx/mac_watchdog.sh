@@ -20,7 +20,11 @@
 # dhcpcd, restores eth0's Hyper-V MAC, static address and default route.
 # dummy0 keeps the licensed MAC.
 # -----------------------------------------------------------------------------
-MAC=00:15:5d:c5:ac:f9
+# The licensed MAC comes from the licence file, not a constant: see
+# mac_from_license.sh for why a hard-coded hostid goes stale.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ -r "$here/mac_from_license.sh" ] && . "$here/mac_from_license.sh"
+MAC=$(licensed_mac 2>/dev/null) || MAC=00:15:5d:56:1f:89
 GW=172.25.32.1
 FINAL_DCP=/mnt/c/Users/kubew/grx930-build/c930/build/vivado/c930_artix7.runs/impl_1/c930_soc_top_routed.dcp
 LOG=/mnt/c/Users/kubew/grx930-build/c930/build/vivado/mac_watchdog.log
@@ -112,10 +116,11 @@ trap 'exit 143' TERM
 modprobe dummy >/dev/null 2>&1
 if ! ip link show dummy0 >/dev/null 2>&1; then
     ip link add dummy0 type dummy 2>/dev/null
-    ip link set dummy0 address "$MAC" 2>/dev/null
-    ip link set dummy0 up 2>/dev/null
     echo "dummy0 created with licensed MAC $(date)" >> "$LOG"
 fi
+# Always set the address: a surviving dummy0 may carry a replaced licence's MAC.
+ip link set dummy0 address "$MAC" 2>/dev/null
+ip link set dummy0 up 2>/dev/null
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     if [ -f "$FINAL_DCP" ] && ! pgrep -x vivado >/dev/null 2>&1; then
@@ -149,6 +154,8 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     if ! ip link show dummy0 >/dev/null 2>&1; then
         modprobe dummy >/dev/null 2>&1
         ip link add dummy0 type dummy 2>/dev/null
+    fi
+    if [ "$(cat /sys/class/net/dummy0/address 2>/dev/null)" != "$MAC" ]; then
         ip link set dummy0 address "$MAC" 2>/dev/null
         ip link set dummy0 up 2>/dev/null
     fi

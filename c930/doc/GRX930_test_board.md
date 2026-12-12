@@ -2,14 +2,23 @@
 
 **Version:** 1.0
 **Date:** September 17, 2026
-**Target Package:** QFN-64 (SKY130 die on PCB interposer)
+**Target Package:** QFN-64 (SKY130 die on PCB interposer, September 2026 board)
 **Estimated Board Size:** 4" × 4" (100mm × 100mm)
+
+**Status of this document (2026-12-06):** this is the September 2026 board design
+for a **packaged SKY130 die in a QFN-64 socket**. The vehicle now in
+implementation is the **GF180MCU single-core test chip on the wafer.space 1×1
+slot**, which is not packaged in QFN-64 — it goes to the shuttle as a bare die
+with a chip-on-board option — so the schematic and BOM below describe a board
+this program does not use. See
+`../asic_gf180mcu/wafer_space_status_onepager.md` for what is actually being
+built. Nothing below is changed from the September version.
 
 ---
 
 ## 1. Board Overview
 
-This test board provides the electrical environment to validate the GRX930 SoC on first silicon. It includes:
+This test board provides the electrical environment to validate the GRX930 SoC on that first silicon. It includes:
 
 - **QFN-64 socket** for the packaged GRX930 die
 - **USB-to-UART bridge** for serial console

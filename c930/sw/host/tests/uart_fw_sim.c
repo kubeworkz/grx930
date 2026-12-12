@@ -40,11 +40,9 @@
 #define FW_MAX_N 12u
 #define FW_MAX_K 16u
 
-// The GEMM command's fixed buffers and the 'Q' feed buffers
-// (sw/firmware/uart_gemm_test.c).
-#define FW_GEMM_A 0x9000u
-#define FW_GEMM_B 0x9400u
-#define FW_GEMM_C 0x9800u
+// The 'Q' feed buffers (sw/firmware/uart_gemm_test.c).  The GEMM command's
+// fixed A/B/C bases are in uart_fw_sim.h, so U5 checks the descriptor
+// against the same values this file computes on.
 #define FW_F0_A   0x8000u
 #define FW_F0_B   0xC000u
 #define FW_F0_C   0xC800u
@@ -196,9 +194,9 @@ static void fw_descriptor(void)
     d[GRX_DESC_W_COMPVER]  = GRX_COMP_VERSION;
     d[GRX_DESC_W_FLAGS]    = GRX_DESC_FLAG_IRQ | GRX_DESC_FLAG_COMP_PAGE |
                               GRX_DESC_FLAG_TILE_LIMITS;
-    d[GRX_DESC_W_A]        = 0x8000u;
-    d[GRX_DESC_W_B]        = 0x8800u;
-    d[GRX_DESC_W_C]        = 0x9000u;
+    d[GRX_DESC_W_A]        = FW_GEMM_A;
+    d[GRX_DESC_W_B]        = FW_GEMM_B;
+    d[GRX_DESC_W_C]        = FW_GEMM_C;
 }
 
 // ---- Completion page (G4) --------------------------------------------------
@@ -285,12 +283,27 @@ static void fw_run(int fd, uart_fw_mode mode)
             if (!rd(fd, &prec, 1) || !rd(fd, &m, 1) ||
                 !rd(fd, &n, 1) || !rd(fd, &k, 1))
                 return;
+            // A dim the firmware refuses is answered with "ERR_DIM" + 'E'
+            // and nothing else: handle_gemm returns before it publishes,
+            // so seq, STATUS and C are as they were.
             if (m < 1u || m > FW_MAX_M || n < 1u || n > FW_MAX_N ||
-                k < 1u || k > FW_MAX_K ||
+                k < 1u || k > FW_MAX_K) {
+                (void)wr(fd, "ERR_DIM", 7);
+                (void)wr(fd, "E", 1);
+                continue;
+            }
+            // A buffer outside DDR, or the injected one-shot, means the
+            // GEMM cannot complete: latch ERROR, publish, and reply with
+            // the bare 'E' that handle_gemm sends after a failed
+            // completion.  The injected fault fires before the compute,
+            // so C is left as it was.
+            int fail = !fault_used && mode == UART_FW_FAULT_GEMM;
+            if (fail)
+                fault_used = 1;
+            if (fail ||
                 !gemm_compute(m, n, k, FW_GEMM_A, FW_GEMM_B, FW_GEMM_C)) {
                 fw_status = FW_STATUS_ERROR;
                 fw_publish();
-                (void)wr(fd, "ERR_DIM", 7);
                 (void)wr(fd, "E", 1);
                 continue;
             }
@@ -315,17 +328,19 @@ static void fw_run(int fd, uart_fw_mode mode)
                 return;
             kk = (uint32_t)klo | ((uint32_t)khi << 8);
 
-            // The firmware's 'Q' does not check the dims; the engine would
-            // flag the error instead of running a shape it cannot take.
-            ok = (count == 0u) ||
+            // A batch this build cannot take is refused before the FIFO,
+            // as sw/firmware/uart_gemm_test.c refuses it: count 0 ('A' for
+            // zero commands cannot be told from a completed batch) or a
+            // dimension past the descriptor's limits.  Nothing dispatches,
+            // so seq, STATUS and C stay as they were -- unlike a command
+            // the engine refused, which latches STATUS.ERROR.
+            ok = count >= 1u &&
                  (m >= 1u && m <= FW_MAX_M && n >= 1u && n <= FW_MAX_N &&
                   kk >= 1u && kk <= FW_MAX_K);
             for (i = 0; ok && i < count; i++)
                 ok = gemm_compute(m, n, kk, FW_F0_A, FW_F0_B, FW_F0_C);
 
             if (!ok) {
-                fw_status = FW_STATUS_ERROR;
-                fw_publish();
                 (void)wr(fd, "E", 1);
                 continue;
             }

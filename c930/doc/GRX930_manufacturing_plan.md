@@ -4,13 +4,22 @@
 **Status:** Planning — RTL freeze achieved, FPGA validated on xc7a200t
 **Target:** First silicon via MPW shuttle, with production path defined
 
+**Status of this path (2026-12-06):** the first-silicon vehicle now in
+implementation is **GF180MCU on the wafer.space 1×1 slot** — a single-core test
+chip, and the identity that `build/production/manifests/G0_signoff.txt` signed
+on 2026-11-21. Its status and remaining work are in
+`asic_gf180mcu/wafer_space_status_onepager.md`. SKY130 exists as a flow
+(`c930/asic`, LibreLane 3) with no submission, and TSMC N28 has no work in the
+tree. The SKY130 and N28 options below are the September 2026 analysis, kept as
+written; none of their figures is a quote for the GF180 path.
+
 ---
 
 ## Executive Summary
 
-The GRX930 SoC has achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~121 MHz, 0 DRC errors) and passes 18/18 NPU GEMM sweeps across INT4/INT8/INT16/FP16/BF16. This document defines the path from validated RTL to fabricated silicon.
+The earlier FBG484 GRX930 build (`xc7a200tfbg484-1`) achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~121 MHz, 0 DRC errors); the latest SBG484 run closes `sys_clk` (WNS +7.787 ns) but has `core_clk` open (WNS −5.495 ns, 1,843 failing endpoints). It passes 18/18 NPU GEMM sweeps across INT4/INT8/INT16/FP16/BF16. This document defines the path from validated RTL to fabricated silicon.
 
-**Recommended path:** SkyWater SKY130 via Efabless ChipIgnite shuttle ($10K, ≤16 mm², 14-week turnaround) as a first-silicon validation vehicle, followed by TSMC N28 for production if the shuttle succeeds.
+**Path recommended in September 2026:** SkyWater SKY130 via Efabless ChipIgnite shuttle ($10K, ≤16 mm², 14-week turnaround) as the first-silicon candidate at the time, followed by TSMC N28 for production if the shuttle succeeded. Superseded as the plan of record by the GF180MCU vehicle named in the status block above.
 
 **Estimated gate count:** ~1.2–1.5M NAND2-equivalent gates (derived from FPGA utilization)
 **Estimated die area (SKY130):** ~18–22 mm²
@@ -48,24 +57,31 @@ The GRX930 SoC has achieved full timing closure on FPGA (WNS +7.883 ns, Fmax ~12
 
 ### 1.3 Gate Count Derivation
 
-The FPGA design uses 125,735 LUT4s and 67,007 FFs on the xc7a200t. For ASIC estimation:
+The FPGA design uses 120,013 LUT4s (116,316 as logic, 3,697 as memory) and 59,852 FFs on the xc7a200tsbg484-1. For ASIC estimation:
 
 | FPGA Resource | Count | ASIC Equivalent | Est. Gates |
 |---------------|-------|-----------------|------------|
-| LUT4 (as logic) | 118,000 | 4:1 MUX + AND/OR | ~590K (5 per LUT4) |
-| LUT4 (as memory) | 7,735 | SRAM flip-flops | ~46K (6 per FF) |
-| Flip-flops | 67,007 | D flip-flop + mux | ~470K (7 per FF) |
+| LUT4 (as logic) | 116,316 | 4:1 MUX + AND/OR | ~580K (5 per LUT4) |
+| LUT4 (as memory) | 3,697 | SRAM flip-flops | ~22K (6 per FF) |
+| Flip-flops | 59,852 | D flip-flop + mux | ~419K (7 per FF) |
 | BRAM (36Kb) | 55 | SRAM macros | ~275K (5K per macro) |
-| DSP48 | 227 | Synthesized multiplier | ~136K (600 per DSP) |
+| DSP48 | 244 | Synthesized multiplier | ~146K (600 per DSP) |
 | **Total** | — | — | **~1.2–1.5M** |
 
 *Note: This is a rough estimate. Actual gate count requires ASIC synthesis with a target library (see §2.3).*
+
+**Which part these numbers describe.** The gate-count table above, and the
+die-area figures in the header, belong to the **four-core SoC** (4× RV64IMAC,
+2× 8×8 NPU, 64 KB shared L2) that this plan was written around — not to the
+single-core GF180MCU test chip named in the status block. The test chip is a
+much smaller part: its die is the wafer.space 1×1 slot recorded in
+`asic_gf180mcu/wafer_space_status_onepager.md`.
 
 ---
 
 ## 2. Foundry Selection
 
-### 2.1 Option A: SkyWater SKY130 (Recommended for First Silicon)
+### 2.1 Option A: SkyWater SKY130 (the September first-silicon recommendation)
 
 | Parameter | Value |
 |-----------|-------|
@@ -79,6 +95,15 @@ The FPGA design uses 125,735 LUT4s and 67,007 FFs on the xc7a200t. For ASIC esti
 | **Shuttle** | Efabless ChipIgnite ($10K, ≤16 mm²) |
 | **Turnaround** | 14–16 weeks |
 | **Die area** | ~18–22 mm² for GRX930 |
+
+**Not fundable as priced.** The row above prices the **≤16 mm²** ChipIgnite
+tier. Two terms are measured and together they already exceed it: **8.0 mm² of
+flops** (360,569 flops, `c930/asic/build/sky130_mapped1/stat.rpt`) and **21.31 mm²
+of SRAM macros** (96 macros, LEF sizes: 64 × 0.1907 + 32 × 0.2845), a **29.30 mm²
+floor** before a single combinational gate, before the 2,308,594 of those cells
+whose area is still pending, and before a pad ring. The die-area row's
+**~18–22 mm²** sits below that floor. So Option A needs a smaller die or a different
+slot before the shuttle figure can be relied on.
 
 **Pros:**
 - **Zero license cost** — Yosys, OpenROAD, Magic, KLayout are all Apache/MIT licensed
@@ -95,7 +120,7 @@ The FPGA design uses 125,735 LUT4s and 67,007 FFs on the xc7a200t. For ASIC esti
 
 **Best for:** First silicon validation, FPGA-alternative prototyping, academic/research publication
 
-### 2.2 Option B: TSMC N28 (Production Path)
+### 2.2 Option B: TSMC N28 (the September production-path option study)
 
 | Parameter | Value |
 |-----------|-------|
@@ -124,10 +149,10 @@ The FPGA design uses 125,735 LUT4s and 67,007 FFs on the xc7a200t. For ASIC esti
 
 **Best for:** Production volume, commercial product, high-performance requirements
 
-### 2.3 Recommended Path
+### 2.3 The September recommended path
 
 ```
-Phase 1: SkyWater SKY130 (first silicon)
+Phase 1: SkyWater SKY130 (the September first-silicon path)
   ├── RTL freeze (DONE)
   ├── ASIC synthesis (Yosys + sky130_std_cell)
   ├── Place & route (OpenROAD)
@@ -147,9 +172,19 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 
 ## 3. Cost Model
 
-### 3.1 SkyWater SKY130 (Efabless ChipIgnite Shuttle)
+### 3.1 SkyWater SKY130 (the September ChipIgnite first-silicon option)
 
-**Decision: ChipIgnite $10K tier (≤16 mm²)** — GRX930 is 12.1 mm², which exceeds the free OpenMPW tier (10 mm²) but fits comfortably in ChipIgnite's $10K tier.
+**Decision taken in September 2026: ChipIgnite $10K tier (≤16 mm²)** — at the time
+it rested on a 12.1 mm² area estimate. The artifacts say otherwise: the design's
+**flops alone occupy 8.0 mm²** (360,569 flops,
+`c930/asic/build/sky130_mapped1/stat.rpt`; `mapped2` reports the same), its **96
+SRAM macros measure 21.31 mm²** from their LEF sizes (64 × 0.1907 + 32 × 0.2845,
+`sky130A/libs.ref/sky130_sram_macros/lef`), and **2,308,594 combinational cells**
+sit on top of both, unmapped, so their area is still pending. Together the two
+measured terms put the floor at **29.30 mm²** (7.99 + 21.31) before a single
+combinational gate, well over the 16 mm² tier limit — and the header's ~18–22 mm²
+sits below that floor. Either way the path is superseded as the plan of record by
+the GF180MCU vehicle in the status block above.
 
 | Item | Cost | Notes |
 |------|------|-------|
@@ -160,18 +195,20 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 | Packaging (QFN/BGA) | $500–$2,000 | Depends on pin count |
 | PCB test fixture | $1,000–$3,000 | Custom test board |
 | Characterization | $2,000–$5,000 | Basic I/O timing, power measurement |
-| **Total (first silicon)** | **$13,500–$20,000** | |
+| **Total (first silicon, September 2026 option)** | **$13,500–$20,000** | |
 
-**Area breakdown:**
-| Component | Area |
-|-----------|------|
-| Logic (1.6M gates) | 4.9 mm² |
-| SRAM macros (1.8M bits) | 7.2 mm² |
-| **Total** | **12.1 mm²** |
-| ChipIgnite limit | 16 mm² |
-| **Headroom** | **3.9 mm² (24%)** |
+**Area, as measured** (`c930/asic/build/sky130_mapped1/stat.rpt`):
 
-### 3.2 TSMC N28 (MPW Shuttle)
+| Component | Area | Basis |
+|-----------|------|-------|
+| Flops (360,569) | 8.0 mm² | measured — 296,178 `dfxtp_2` + 64,290 `dfrtp_2` + 101 `dfstp_2` |
+| Combinational cells (2,308,594) | not measured | stat reports "Area for cell type … is unknown"; the gates were never mapped |
+| SRAM macros (96, 128 KB total) | 21.31 mm² | measured from LEF sizes — 64 × 0.1907 + 32 × 0.2845 (64×`sky130_sram_1kbyte` + 32×`sky130_sram_2kbyte`) |
+| **Measured floor** | **29.30 mm²** | flops + macros; the 2,308,594 combinational cells are still pending |
+| ChipIgnite limit | 16 mm² | die area |
+| **Die vs limit** | **over 16 mm²** | a die must also hold the 2,308,594 combinational cells and a pad ring |
+
+### 3.2 TSMC N28 (the September MPW-shuttle option study)
 
 | Item | Cost | Notes |
 |------|------|-------|
@@ -181,9 +218,9 @@ Phase 2: TSMC N28 (production, conditional on Phase 1 success)
 | SRAM compiler (ARM Artisan) | $10,000–$50,000 | Or use open-source OpenRAM |
 | Packaging | $2,000–$5,000 | BGA with wire bonding |
 | Test board + fixtures | $5,000–$10,000 | High-speed test environment |
-| **Total (first silicon)** | **$167,000–$215,000** | |
+| **Total (first N28 silicon — September option study)** | **$167,000–$215,000** | |
 
-### 3.3 Production Volume (TSMC N28, 10K units)
+### 3.3 Production Volume (TSMC N28, September option study, 10K units)
 
 | Item | Cost |
 |------|------|
@@ -213,7 +250,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 | Xilinx Primitive | ASIC Replacement | Notes |
 |------------------|------------------|-------|
 | `BRAM36` (55 instances) | SRAM macros (OpenRAM) | 36Kb → 32KB byte-addressable SRAM |
-| `DSP48E1` (227 instances) | Synthesized multiplier | ~24×24 signed multiply |
+| `DSP48E1` (244 instances) | Synthesized multiplier | ~24×24 signed multiply |
 | `BUFG` | Clock tree buffer | CTS handles this automatically |
 | `LUT4/LUT6` | Standard cells (AND/OR/MUX) | Yosys handles this |
 | `FDRE/FDCE` | D flip-flops | Standard cell library |
@@ -221,18 +258,25 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 
 ### 4.2 Memory Macro Requirements
 
+The FPGA column is the build that closed timing; the ASIC column is what the SKY130
+netlist actually instantiates, per `c930/asic/build/sky130_mapped1/stat.rpt`. The
+earlier ~110 KB / 41-instance plan for this section was the FPGA-era memory budget
+and is not what was synthesised.
+
 | Macro | FPGA (BRAM) | ASIC (SRAM) | Size |
 |-------|-------------|-------------|------|
-| I-Cache × 4 | 4 × 36Kb BRAM | 4 × 4KB SRAM | 16 KB total |
-| D-Cache × 4 | 4 × 36Kb BRAM | 4 × 4KB SRAM | 16 KB total |
-| L2 Cache | 18 × 36Kb BRAM | 18 × 2KB SRAM | 36 KB total |
-| NPU Weight Buffer | 4 × 36Kb BRAM | 4 × 8KB SRAM | 32 KB total |
-| NPU Accumulator | 8 × 18Kb BRAM | 8 × 1KB SRAM | 8 KB total |
-| Boot ROM | 1 × 36Kb BRAM | 1 × 1KB SRAM | 1 KB |
-| UART FIFO | 2 × 18Kb BRAM | 2 × 512B SRAM | 1 KB total |
-| **Total SRAM** | — | — | **~110 KB** |
+| L1 lines (I and D) | 4 × 36Kb BRAM | 64 × `sky130_sram_1kbyte` (8 per line buffer) | 64 KB total |
+| L2 data planes | 18 × 36Kb BRAM | 32 × `sky130_sram_2kbyte` (2 per plane) | 64 KB total |
+| NPU Weight Buffer | 4 × 36Kb BRAM | not a macro in this netlist | 32 KB total |
+| NPU Accumulator | 8 × 18Kb BRAM | not a macro in this netlist | 8 KB total |
+| Boot ROM | 1 × 36Kb BRAM | ROM, not a macro | 1 KB |
+| UART FIFO | 2 × 18Kb BRAM | not a macro in this netlist | 1 KB total |
+| **Total SRAM macros** | — | **96 macros** | **128 KB — 21.31 mm² measured** |
 
-*OpenRAM can generate all these macros for SKY130. For TSMC N28, ARM Artisan or Synopsys DesignWare are standard choices.*
+The 96 macros are the memory the area figures carry: 21.31 mm² from their LEF
+sizes (§3.1), which is more than the whole 16 mm² tier. OpenRAM can generate the
+cache and plane macros for SKY130; for TSMC N28, ARM Artisan or Synopsys DesignWare
+are standard choices.
 
 ### 4.3 RTL Changes Required
 
@@ -269,7 +313,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 
 | Item | Plan |
 |------|------|
-| **SRAMs requiring BIST** | All 41 instances (see §4.2) |
+| **SRAMs requiring BIST** | All 96 macro instances (see §4.2) |
 | **Algorithm** | March C- (10n complexity) |
 | **Coverage** | Stuck-at, transition, coupling faults |
 | **BIST controller** | 1 controller, muxed across all SRAMs |
@@ -324,7 +368,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 | **SS/0.72V/125°C + crosstalk** | With SI analysis | WNS ≥ 0 ns |
 
 **Clock targets:**
-- `core_clk`: 100 MHz (10 ns period) — conservative; design supports 121 MHz
+- `core_clk`: 100 MHz (10 ns period) for ASIC STA — the latest FPGA routed build closes `sys_clk` at ~121 MHz but `core_clk` at only 39.2 MHz (WNS −5.495 ns), so ASIC closure at 100 MHz is a goal, not a demonstrated rate
 - `i_clk`: 100 MHz input (if external oscillator)
 
 **Checklist:**
@@ -378,7 +422,7 @@ The current RTL targets Xilinx primitives. For ASIC, these must be replaced:
 
 ## 7. Tapeout Timeline
 
-### 7.1 SkyWater SKY130 (First Silicon)
+### 7.1 SkyWater SKY130 (the September first-silicon timeline)
 
 ```
 Week 0:  RTL freeze (CURRENT — design is frozen)
@@ -410,7 +454,7 @@ Week 19–20: Silicon validation
 
 **Total: ~20 weeks from RTL freeze to validated silicon**
 
-### 7.2 TSMC N28 (Production Path)
+### 7.2 TSMC N28 (the September production-path option study)
 
 ```
 Week 0:   SKY130 silicon validated (prerequisite)
@@ -436,7 +480,7 @@ Week 47–50: Silicon validation
 | # | Risk | Impact | Likelihood | Mitigation |
 |---|------|--------|------------|------------|
 | 1 | ASIC synthesis reveals timing violation at 100 MHz | Blocks tapeout | Medium | SKY130 is 130nm — generous timing; close to 50 MHz if needed |
-| 2 | SRAM macros don't fit in available area | Die area blow-up | Low | OpenRAM generates flexible sizes; 110 KB is modest for 130nm |
+| 2 | SRAM macros don't fit in available area | Die area blow-up | High | The macros are already measured at 21.31 mm² — the largest single term, more than the 16 mm² tier — so the mitigation is an RTL sizing change (fewer or smaller buffers), not a compiler option |
 | 3 | LVS errors from unmatched netlist | Delays tapeout | Medium | Run LVS early and often during physical design |
 | 4 | Power grid insufficient for NPU peak activity | IR drop violation | Medium | Over-design power grid (50% metal density), add decap fill |
 | 5 | OpenMPW shuttle rejected (DRC/ERC) | Misses shuttle window | Low | Run full DRC/ERC before submission; use Magic (same as Efabless check) |
@@ -449,6 +493,7 @@ Week 47–50: Silicon validation
 ---
 
 ## 9. Open-Source Tool Flow (SKY130)
+<!-- check_doc_dates: descriptive -->
 
 ### 9.1 Required Tools
 
@@ -496,12 +541,13 @@ vvp build/asic/c930_soc.vvp
 ---
 
 ## 10. Comparison: FPGA vs SKY130 vs N28
+<!-- check_doc_dates: descriptive -->
 
 | Metric | FPGA (xc7a200t) | SKY130 | TSMC N28 |
 |--------|-----------------|--------|----------|
 | **Process** | 28nm (Xilinx) | 130nm | 28nm |
 | **Die area** | N/A | ~20 mm² | ~4 mm² |
-| **Fmax** | 121 MHz | ~100 MHz | ~500+ MHz |
+| **Fmax** | `sys_clk` 121 MHz / `core_clk` 39.2 MHz | ~100 MHz | ~500+ MHz |
 | **Power** | ~5W (board) | ~200 mW | ~50 mW |
 | **First silicon cost** | $250 | $15K | $150K |
 | **Per-unit cost** | $250 | ~$50 | ~$15 |
@@ -529,7 +575,7 @@ vvp build/asic/c930_soc.vvp
 
 ---
 
-## Appendix A: ChipIgnite Submission Checklist
+## Appendix A: ChipIgnite Submission Checklist (September 2026, not current)
 
 - [ ] GDS file generated (Magic `gds write`)
 - [ ] Netlist in Verilog format (not BLIF)

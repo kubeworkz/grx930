@@ -29,8 +29,8 @@
 #define UART_CTRL_REG   0x0C
 
 // Status bits
-#define UART_TX_READY   (1 << 0)
-#define UART_RX_VALID   (1 << 1)
+#define UART_TX_FULL    (1 << 0)  // TX FIFO full
+#define UART_RX_EMPTY   (1 << 1)  // RX FIFO empty
 
 // Memory size
 static const int MEM_BYTES = 65536;
