@@ -19,10 +19,10 @@
 # engine itself pins in its own pdk_hashes.yaml. Nothing is built from source,
 # and the PDK version is not chosen here.
 #
-  # Runner: the sibling job's pattern (sky130-test-chip.yml). A self-hosted runner
-  # when the repository variable SKY130_RUNNER names one, hosted otherwise. A
-  # hosted runner cannot carry this design, and the preflight step below says so
-  # with the numbers before the job spends its six hours finding out.
+# Runner: the sibling job's pattern (sky130-test-chip.yml). A self-hosted runner
+# when the repository variable SKY130_RUNNER names one, hosted otherwise. A
+# hosted runner cannot carry this design, and the preflight step below says so
+# with the numbers before the job spends its six hours finding out.
 
 name: Build GDS (SKY130)
 
@@ -68,15 +68,17 @@ env:
   PDK_CACHE_KEY: sky130a-precheck-104d9ccb
   DESIGN_DIR: c930/asic
   RUN_TAG: ci
-  # What the full flow needs, not just synthesis. README.md ("SKY130 flow")
-  # records the synthesis half: Yosys.JsonHeader alone holds about 12 GiB and a
-  # 13 GiB box was killed there; a 30 GiB box completes it and runs on into
-  # ABC, whose strategy pass takes hours on the 2.3 M-cell netlist. Place and
-  # route on that netlist is the larger half, so the gate is 64 GiB, 48 h and
-  # room for the run tree. A hosted runner is 4 CPU / 16 GiB / 6 h and fails
-  # at the first line.
+  # What the full flow needs. Only the synthesis half is measured: README.md
+  # ("SKY130 flow") records Yosys.JsonHeader holding about 12 GiB, a 13 GiB
+  # box killed there, a 30 GiB box completing it, and hours in ABC on the
+  # 2.3 M-cell netlist. The rest is an estimate: place and route on that
+  # netlist over a 60.8 mm2 die needs about twice the synthesis peak (64 GiB,
+  # 48 h), and the run tree -- the 14 GiB image, the 2.2 GiB PDK and the
+  # DEF/ODB/GDS files of each step -- needs about 80 GiB free. A hosted runner
+  # is 4 CPU / 15 GiB / 350 min and fails at the first line. Lower these when a
+  # measured run says otherwise.
   NEED_RAM_GB: '64'
-  NEED_DISK_GB: '120'
+  NEED_DISK_GB: '80'
   NEED_MINUTES: '2880'
 
 jobs:
@@ -123,9 +125,9 @@ jobs:
 
       # Runs before anything expensive -- before the image pull too, because
       # the image is 14 GiB and a runner that cannot carry the flow must not
-      # spend ten minutes downloading it. The numbers are the recorded ones,
-      # not a guess: README.md's "SKY130 flow" section carries the measurements
-      # and the 13 GiB / 30 GiB kills behind them.
+      # spend ten minutes downloading it. README.md's "SKY130 flow" section
+      # carries the synthesis measurements behind the RAM number; the P&R half
+      # is the estimate the env block above explains.
       - name: Confirm the runner can carry the flow
         env:
           TIMEOUT_MIN: ${{ needs.runner.outputs.timeout }}
