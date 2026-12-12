@@ -139,7 +139,7 @@ write_spef /work/build/production/final/grx930_test_chip.spef
 **Exit criteria**
 - One and only one GDS/CDL/DEF/SPEF set is named, and it is the set above. The pre-ECO `rebased_grx930_test_chip.def` and the fix16 base are not G0 inputs.
 - Every entry in `input_sha256.txt` matches its named file and no entry is `MISSING`.
-- `G0_status.txt` has `status=READY_FOR_REVIEW`, `gds_checks=PASS`, `def_gds_checks=PASS`, `no_void=PASS`, and a `manifest_sha256` matching `input_sha256.txt`. The current run is `READY_FOR_REVIEW` with `missing=none` and `failures=none`; it is not signed.
+- `G0_status.txt` has `status=READY_FOR_REVIEW`, `gds_checks=PASS`, `def_gds_checks=PASS`, `no_void=PASS`, and a `manifest_sha256` matching `input_sha256.txt`. The current run is `READY_FOR_REVIEW` with `missing=none` and `failures=none`; the signature is in `G0_signoff.txt` (`SIGNED`).
 - `gds_checks.rb` requires `expected_drops` and reports `DROPS=168`, `VIA2_NEW_CUTS=672`, `DEF_DIE_UM=3932.000x5122.000` and `FAILURES=`; the GDS content bbox is inside the DEF die.
 - `def_gds_checks.rb` XORs the DEF's top-level Metal1–Metal5 routing against the final GDS and requires 168 approved 2×2 Via1/Via2 placements. With `-rd base=pre_eco_stream.gds -rd base_def=filled.def -rd sites=eco_sites_v3.csv` it also compares `(final.gds − base.gds)` against `(eco_routed.def − filled.def)` inside each site window and requires zero new metal or Via1/Via2 cut outside the windows. On the current pair: 168/168 windows PASS, `WINDOWS_WITH_DELTA=168`, `WINDOW_FAILURES=0`, and every `OUTSIDE_WINDOWS_*_DBU2=0`. VDD exclusion is expressed in `eco_sites_v3.csv`; the retired fixed row-300 box is not part of the check.
 - `def_gds_checks.rb` has a positive control: `build/production/run/test_def_gds_positive.sh` generates a synthetic 8,168-site DEF/GDS pair in `build/production/fixtures/def_gds_positive/` and requires zero XOR on Metal1–Metal5 and exactly 8,168 Via1/Via2 2×2 placements. At every DEF via anchor it XORs the 0.26 µm 2×2 cut array against GDS Via1 35/0 and Via2 38/0 (32,672 cut shapes per layer). The harness requires a second GDS with two omitted cut arrays to fail, a windowed positive whose base/final pair must report 8,168/8,168 clean, non-empty windows with no delta outside them, and the same pair with one site moved +5 µm to fail with one empty window and outside-window geometry. The pairs are synthetic; the fixture's 8,168-site count is a control independent of the production count, which is 168, and it does not substitute for the production ECO, whose full 8,168-coordinate list is absent from this checkout.
@@ -237,7 +237,7 @@ The two Tcl files must contain, at minimum:
 
 ### G2 — Full-chip LVS
 
-**Status: NOT RUN — G0 is unsigned; prior full run stopped after >100 minutes.**
+**Status: NOT RUN — G0 is signed; the LVS gate has not run since G0; a prior full run stopped after >100 minutes; the pmap-capable image is missing.**
 
 **Inputs**
 - `build/production/final/grx930_test_chip_final.gds`
@@ -361,7 +361,7 @@ MSYS_NO_PATHCONV=1 docker run --rm \
 
 ### G4 — Multi-corner STA and power
 
-**Status: NOT RUN — G0 is unsigned; the DEF and SPEF are the frozen Stage 7 pair.**
+**Status: NOT RUN — G0 is signed; no STA run has started; the DEF and SPEF are the frozen Stage 7 pair.**
 
 **Inputs**
 - `build/lvs_chip/eco_drop_2x2/stage6/eco_routed.def` (the G0-frozen DEF; no copy)
@@ -494,7 +494,7 @@ build/production/<gate>/
 
 `verdict.txt` starts as `NOT RUN`. It may be changed to `PASS` only by the named owner after the exit criteria are checked. A report without a signoff is evidence, not a gate pass.
 
-**Release status: NOT APPROVED.** G0 is **READY_FOR_REVIEW** but unsigned; G1–G5 are **NOT RUN** or **BLOCKED** as stated above. The focused 13-site crop at `build/lvs_chip/eco_drop_2x2/row_corrected/` is **not** an input to any production gate except as ECO-geometry evidence.
+**Release status: NOT APPROVED.** G0 is **SIGNED** (technical status `READY_FOR_REVIEW`, `G0_signoff.txt` `SIGNED`); G1–G5 are **NOT RUN** or **BLOCKED** as stated above. The focused 13-site crop at `build/lvs_chip/eco_drop_2x2/row_corrected/` is **not** an input to any production gate except as ECO-geometry evidence.
 
 ## 6. Limit closure register
 

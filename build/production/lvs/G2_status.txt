@@ -1,6 +1,6 @@
 gate=G2
 status=BLOCKED
-generated_utc=2026-11-21T21:54:26Z
+generated_utc=2026-12-12T17:18:29Z
 owner=Physical verification lead (unassigned)
-missing=/c/Users/kubew/grx930/build/production/manifests/G0_signoff.txt
-note=G0 is not signed; no LVS run was started.
+missing=pmap-capable image grx930/klayout-lvs-pmap:local
+note=Build it with: docker build -t grx930/klayout-lvs-pmap:local -f build/production/run/Dockerfile.klayout-lvs build/production/run

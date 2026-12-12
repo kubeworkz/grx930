@@ -50,7 +50,8 @@ Reviewer evidence hashes:
 `G0_status.txt` now reports `status=READY_FOR_REVIEW` and `owner=Design lead (unassigned)`; its
 current working-tree hash is
 `51d54ad4f717319aea1ba2c0c6430fc1c943e39b9077ea0d8b91a17afa5fe8b2`. The table
-records the original review snapshot.
+records the original review snapshot. For why the status stays `READY_FOR_REVIEW`
+while the signoff is `SIGNED`, see `G0_status_note.md`.
 
 Stage 8 is `CLOSED_WITH_RECORDED_EXCEPTION`: 125,214 annotated nets + 1,022
 no-wire/<2-terminal nets = 126,236 DEF signal nets. No clock net is in the

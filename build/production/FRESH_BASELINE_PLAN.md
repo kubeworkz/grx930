@@ -1,10 +1,11 @@
 # Fresh baseline plan — RTL to routed DEF to a new-count ECO to GDS/SPEF
 
 **Status: STAGE 8 CLOSED WITH RECORDED EXCEPTION — NOM SPEF EXTRACTED AND
-VALIDATED; G0 READY_FOR_REVIEW, UNSIGNED.** The earlier stage records remain
+VALIDATED; CURRENT G0 SIGNED (TECHNICAL STATUS READY_FOR_REVIEW); FRESH-BASELINE
+G0 NOT STARTED.** The earlier stage records remain
 below. The Stage 0 pin is `build/production/baseline/stage0/IDENTITY.md`. Stage 7
 stream-out/ECO and Stage 8 nominal RCX have run; no min/max SPEF has been
-produced. G2 remains blocked on G0 signoff, and the submission package remains
+produced. G2 remains blocked on the unrun LVS and its missing pmap-capable image, and the submission package remains
 **VOID — DO NOT SUBMIT**.
 
 This creates a **new identity**. It cannot claim `fix59`, `fix70`, the historical
