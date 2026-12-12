@@ -1,9 +1,28 @@
-# build-gds.yml — CI pipeline for GRX930 SKY130 GDS generation
+# build-gds.yml — SKY130 GDS through the repo's LibreLane flow.
 #
-# Triggers on every push to main and on pull requests.
-# Installs the toolchain from two sources -- oss-cad-suite for yosys and iverilog,
-# the OpenROAD .deb plus source builds of Magic and Netgen for place & route, DRC
-# and LVS -- then runs synthesis, P&R, DRC, LVS and archives the GDS artifact.
+# This job used to be a hand-driven flow: oss-cad-suite for Yosys, an OpenROAD
+# .deb, source builds of Magic and Netgen, a skywater-pdk source build for the
+# PDK, then synth_yosys.ys and flow_openroad.tcl. Three parts of that cannot
+# work, and none of them is fixed by a pin:
+#   * skywater-pdk's `make timing` conda env does not resolve (rst_include
+#     pulls lib-log-utils, whose lib-parameter and bitranox-coloredlogs
+#     dependencies are gone from PyPI), and the repository has no libs.tech/
+#     or tech/ for Magic, so it cannot feed DRC or LVS either;
+#   * synth_yosys.ys is Tcl, which Yosys does not read (`No such command: set`);
+#   * flow_openroad.tcl reads $PDK_ROOT/sky130_fd_sc_hd/... (no sky130A tree
+#     has that shape) and calls a 2020-era OpenROAD API.
+#
+# The repo replaced all three with LibreLane 3: c930/asic/run_librelane.sh and
+# c930/asic/librelane/config.yaml, the same entry points `make pnr` uses. This
+# job calls exactly those, in the project's flow image, and takes the PDK the
+# way the launcher does: a prebuilt sky130A that ciel fetches at the commit the
+# engine itself pins in its own pdk_hashes.yaml. Nothing is built from source,
+# and the PDK version is not chosen here.
+#
+# Runner: the sibling job's pattern (sky130-test-chip.yml). A self-hosted runner
+# when the repository variable SKY130_RUNNER names one, hosted otherwise. A
+# hosted runner cannot finish this design, and the preflight step below says so
+# with the numbers before the job spends its six hours finding out.
 
 name: Build GDS (SKY130)
 
@@ -12,449 +31,253 @@ on:
     branches: [main]
     paths:
       - 'c930/rtl/**'
-      - 'c930/rv64imac/**'
+      - 'c930/synth/**'
       - 'c930/asic/**'
+      # The SoC's CPU core and caches are synthesized from these copies, not
+      # from rv64imac/RTL (see librelane/config.yaml).
+      - 'c930/asic_gf180mcu/openlane2_rtl/src/**'
+      # A change to this file must test this file; without this entry a
+      # workflow-only pull request never runs the workflow it changes.
       - '.github/workflows/build-gds.yml'
   pull_request:
     branches: [main]
     paths:
       - 'c930/rtl/**'
-      - 'c930/rv64imac/**'
+      - 'c930/synth/**'
       - 'c930/asic/**'
-      # A change to this file must test this file; without this entry a
-      # workflow-only pull request never runs the workflow it changes.
+      - 'c930/asic_gf180mcu/openlane2_rtl/src/**'
       - '.github/workflows/build-gds.yml'
   workflow_dispatch:  # Allow manual trigger
 
+concurrency:
+  group: build-gds-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
-  BUILD_DIR: c930/asic/build
-  PDK_ROOT: /opt/pdk/sky130A
-  # The prebuilt sky130A this job installs. The commit is the open_pdks commit
-  # the project's GF180 arms already pin (build/production/baseline/stage0/
-  # IDENTITY.md), so CI and the local flows use one PDK tree. The cache key
-  # below carries the same value; change both together.
-  SKY130_PDK_VERSION: 792ef67037d74c8c51811eab3ce23cf793491296
-  CIEL_VERSION: '3.3.0'
-  OSSCAD_DIR: /opt/oss-cad-suite
-  # oss-cad-suite dates its releases twice, in two different spellings: the
-  # release *tag* is YYYY-MM-DD and the *asset* filename is YYYYMMDD. They are
-  # not interchangeable. This file used to build the download URL out of the
-  # asset spelling, i.e. .../download/20260916/..., which has never existed:
-  # the tag is 2026-09-16. wget -q turned that 404 into a bare "exit code 8"
-  # three seconds into the job, and the job stayed red for a month.
-  OSSCAD_TAG: '2026-09-16'          # release tag, YYYY-MM-DD
-  OSSCAD_BUILD: '20260916'          # release asset date, YYYYMMDD
-  ASIC_DIR: /opt/asic-tools
-  # OpenROAD has no prebuilt for 24.04: the newest .deb is an ubuntu-22.04 build
-  # that needs libpython3.10 and tcl-tclreadline, neither of which 24.04 ships,
-  # so this job runs on a 22.04 image instead of bending 24.04 around it. The
-  # same package supplies OpenSTA -- it installs /usr/bin/openroad *and*
-  # /usr/bin/sta -- which is why there is no separate OpenSTA build below.
-  OPENROAD_DEB_TAG: '2024-12-14'
-  OPENROAD_DEB: openroad_2.0-17598-ga008522d8_amd64-ubuntu-22.04.deb
+  # Pinned by digest, not by tag: this is the flow image the GF180 production
+  # baseline records (build/production/baseline/stage0/IDENTITY.md) and the one
+  # c930/asic/README.md names for this flow. Its entrypoint is `dev-shell`, a
+  # nix develop wrapper, so the command placed after the image name runs inside
+  # the LibreLane / Magic / Netgen / ciel environment rather than in the bare
+  # container. That wrapper evaluates the flake in the image's own working
+  # directory (/workspace), so the flow has to be started with a `cd` inside
+  # the command, not with docker's -w.
+  FLOW_IMAGE: ghcr.io/wafer-space/gf180mcu-precheck@sha256:104d9ccbc0d3e4bbffba6201b7f68cd8f64d064b5b9072b64a3a4c926d46339f
+  # Cache key for the fetched PDK tree; it names the image above, because the
+  # PDK commit is whatever that image's engine pins. Change both together.
+  PDK_CACHE_KEY: sky130a-precheck-104d9ccb
+  DESIGN_DIR: c930/asic
+  RUN_TAG: ci
+  # What the flow needs, measured and recorded in README.md ("SKY130 flow"):
+  # Yosys.JsonHeader alone holds about 12 GiB resident and a 13 GiB box was
+  # killed there; a 30 GiB box completes it and runs on into ABC, whose
+  # strategy pass takes hours on the 2.3 M-cell netlist. Placement, routing,
+  # DRC and LVS follow that. A hosted runner is 4 CPU / 16 GiB and the job
+  # ceiling is 6 h, so it fails the preflight check before it starts.
+  NEED_RAM_GB: '30'
+  NEED_DISK_GB: '40'
+  NEED_MINUTES: '600'
 
 jobs:
-  build-gds:
-    name: Synthesize, P&R, DRC/LVS
-    runs-on: ubuntu-22.04
-    timeout-minutes: 180  # 3-hour timeout for full flow
-
+  runner:
+    name: Pick runner
+    runs-on: ubuntu-24.04
+    outputs:
+      label: ${{ steps.pick.outputs.label }}
+      timeout: ${{ steps.pick.outputs.timeout }}
     steps:
-      # ── Checkout ──────────────────────────────────────────────
+      - id: pick
+        env:
+          WANTED: ${{ vars.SKY130_RUNNER }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ -n "$WANTED" ] && [ "$FORK" != true ]; then
+            echo "label=$WANTED" >> "$GITHUB_OUTPUT"
+            echo "timeout=2880" >> "$GITHUB_OUTPUT"
+            echo "Self-hosted runner: $WANTED (48 h limit)"
+          else
+            echo "label=ubuntu-24.04" >> "$GITHUB_OUTPUT"
+            echo "timeout=350" >> "$GITHUB_OUTPUT"
+            echo "Hosted runner (6 h limit)${WANTED:+: this pull request comes from a fork}"
+          fi
+
+  gds:
+    # The job name is the branch-protection check name; keep it stable.
+    name: Synthesize, P&R, DRC/LVS
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.label }}
+    timeout-minutes: ${{ fromJSON(needs.runner.outputs.timeout) }}
+    steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ── Cache oss-cad-suite (saves ~10 min per run) ──────────
-      - name: Cache oss-cad-suite
-        id: cache-oss
+      # The image plus the PDK plus the run tree need more space than a hosted
+      # runner offers. Never on a self-hosted runner: that is someone's machine.
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / | tail -1
+
+      # Runs before anything expensive -- before the image pull too, because
+      # the image is 14 GiB and a runner that cannot carry the flow must not
+      # spend ten minutes downloading it. The numbers are the recorded ones,
+      # not a guess: README.md's "SKY130 flow" section carries the measurements
+      # and the 13 GiB / 30 GiB kills behind them.
+      - name: Confirm the runner can carry the flow
+        env:
+          TIMEOUT_MIN: ${{ needs.runner.outputs.timeout }}
+        run: |
+          set -u
+          mem_gb=$(awk '/^MemTotal:/ {printf "%d", $2 / 1048576}' /proc/meminfo)
+          cpu=$(nproc)
+          disk_gb=$(df -Pk / | awk 'NR == 2 {printf "%d", $4 / 1048576}')
+          echo "runner: $cpu CPU, ${mem_gb} GiB RAM, ${disk_gb} GiB free on /, timeout ${TIMEOUT_MIN} min"
+          echo "flow  : needs ${NEED_RAM_GB} GiB RAM, ${NEED_DISK_GB} GiB free, ${NEED_MINUTES} min"
+
+          bad=0
+          if [ "$mem_gb" -lt "$NEED_RAM_GB" ]; then
+            echo "::error::${mem_gb} GiB RAM is below the ${NEED_RAM_GB} GiB this design needs"
+            bad=1
+          fi
+          if [ "$disk_gb" -lt "$NEED_DISK_GB" ]; then
+            echo "::error::${disk_gb} GiB free on / is below the ${NEED_DISK_GB} GiB this run needs"
+            bad=1
+          fi
+          if [ "$TIMEOUT_MIN" -lt "$NEED_MINUTES" ]; then
+            echo "::error::the ${TIMEOUT_MIN} min job limit cannot hold synthesis, P&R and sign-off"
+            bad=1
+          fi
+          if [ "$bad" -ne 0 ]; then
+            echo "Harden this design on a bigger runner: set the repository variable"
+            echo "SKY130_RUNNER to the label of a self-hosted runner with at least"
+            echo "${NEED_RAM_GB} GiB RAM and no 6 h job ceiling (Settings -> Secrets and"
+            echo "variables -> Actions -> Variables). The hosted runner cannot carry it;"
+            echo "see README.md, 'SKY130 flow'."
+            exit 1
+          fi
+
+      - name: Pull the flow image
+        run: docker pull -q "$FLOW_IMAGE"
+
+      # The PDK is a 2.2 GiB download from ciel's store. The key carries the
+      # image above, so a new flow image cannot silently reuse an old tree.
+      - name: Cache the sky130A tree
         uses: actions/cache@v4
         with:
-          path: /opt/oss-cad-suite
-          key: oss-cad-suite-linux-x64-${{ env.OSSCAD_BUILD }}
+          path: ~/.ciel
+          key: ${{ env.PDK_CACHE_KEY }}
 
-      # ── Install oss-cad-suite (Yosys, iverilog, sby, ...) ────
-      - name: Install oss-cad-suite
-        if: steps.cache-oss.outputs.cache-hit != 'true'
+      # c930/sw/*.hex is gitignored, so a fresh checkout has no boot image and
+      # run_librelane.sh refuses to start. c930_bootrom's own initial block
+      # holds the worker parking loops; it reads this file only for entries
+      # 0..3 (CPU0 runs from DDR, and the ROM's stub words are a NOP pair), so
+      # four 64-bit NOP pairs are the image the flow is meant to elaborate.
+      - name: Generate the boot ROM stub image
+        working-directory: ${{ env.DESIGN_DIR }}
         run: |
-          set -u
-          url="https://github.com/YosysHQ/oss-cad-suite-build/releases/download/${OSSCAD_TAG}/oss-cad-suite-linux-x64-${OSSCAD_BUILD}.tgz"
-          echo "Fetching $url"
-          # curl, not `wget -q`: -q prints nothing on a 404, which is how a
-          # mistyped tag cost a month of unreadable failures. --retry covers the
-          # release CDN's occasional 502 on a 700 MiB asset.
-          code=$(curl --silent --show-error --location \
-                      --retry 3 --retry-all-errors \
-                      --output /tmp/oss-cad-suite.tgz \
-                      --write-out '%{http_code}' "$url") || code=000
-          if [ "$code" != 200 ]; then
-            echo "::error::oss-cad-suite download failed with HTTP $code from $url"
-            echo "Tag and asset are spelled differently on purpose: tag=$OSSCAD_TAG asset=*$OSSCAD_BUILD.tgz"
-            echo "Check with: gh api repos/YosysHQ/oss-cad-suite-build/releases/tags/$OSSCAD_TAG"
-            exit 1
-          fi
-          ls -l /tmp/oss-cad-suite.tgz
-          sudo mkdir -p /opt
-          # Explicit, not left to the runner's `bash -e`: a partial extraction must
-          # fail here, at the step that owns it.
-          tar xzf /tmp/oss-cad-suite.tgz -C /opt/ || {
-            echo "::error::tar failed extracting oss-cad-suite $OSSCAD_BUILD"
-            exit 1
-          }
-          rm -f /tmp/oss-cad-suite.tgz
-          # Prove the extraction produced a usable suite rather than trusting tar's exit code.
-          test -x "$OSSCAD_DIR/bin/yosys" || {
-            echo "::error::extraction produced no $OSSCAD_DIR/bin/yosys"
-            ls -l /opt
-            exit 1
-          }
-          echo "oss-cad-suite $OSSCAD_BUILD installed at $OSSCAD_DIR"
+          set -eu
+          printf '%s\n' \
+            0000001300000013 \
+            0000001300000013 \
+            0000001300000013 \
+            0000001300000013 > ../sw/boot.hex
+          wc -l ../sw/boot.hex
 
-      # ── Put the suite on PATH ─────────────────────────────────
-      # This has to run on both paths. It used to sit inside the install step,
-      # which is skipped on a cache hit -- so the *second* run would have failed
-      # every tool check with "command not found", looking like a broken cache.
-      - name: Add oss-cad-suite to PATH
-        run: echo "$OSSCAD_DIR/bin" >> $GITHUB_PATH
-
-      # ── Verify the suite is callable ─────────────────────────
-      - name: Verify oss-cad-suite
+      # ciel fetches the prebuilt sky130A at the commit the image's own engine
+      # pins (librelane/pdk_hashes.yaml) and enables it at $SKY130_PDK_ROOT.
+      # The launcher reads that variable; PDK_ROOT is the image's own GF180
+      # root, so the two names must not be mixed.
+      - name: Fetch the pinned sky130A
         run: |
-          echo "=== oss-cad-suite tools ==="
-          yosys --version
-          iverilog -V | head -1
+          mkdir -p "$HOME/.ciel"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" -v "$HOME/.ciel:/pdk" \
+            -e SKY130_PDK_ROOT=/pdk \
+            "$FLOW_IMAGE" \
+            bash -lc "cd /work/$DESIGN_DIR && ./run_librelane.sh --fetch-pdk"
 
-      # ── ASIC toolchain: system libraries ─────────────────────
-      # Always runs. magic and netgen link against these at *run* time, so they
-      # cannot live in the cache-gated build step -- a cache hit would skip them
-      # and the tools would fail to load, exactly the trap the suite's PATH
-      # export fell into.
-      - name: Install ASIC toolchain dependencies
+      # The Classic flow: synthesis, floorplan, placement, CTS, routing,
+      # antenna repair, fill, then Magic DRC and Netgen LVS. Same command as
+      # `make pnr`, with the run tag and core count pinned for CI.
+      #
+      # The design config does not reach a GDS yet: its MACROS carry no
+      # `instances` placement, so even on a runner that passes the preflight
+      # the flow ends at floorplan (c930/asic/librelane/config.yaml says so).
+      # The job still runs the whole flow, so the day the floorplan is
+      # configured this same job produces the GDS, DRC and LVS; until then the
+      # Report step names the step that stopped it.
+      - name: Run the LibreLane flow
         run: |
-          sudo apt-get update -qq
-          # curl and ca-certificates are named here rather than assumed: the next
-          # step downloads the .deb with curl, and a missing curl showed up as
-          # "HTTP 000" instead of "command not found".
-          sudo apt-get install -y -qq --no-install-recommends \
-            build-essential git ca-certificates curl m4 csh tcl-dev tk-dev \
-            libcairo2-dev libglu1-mesa-dev libncurses-dev libx11-dev
+          set +e
+          cores=$(nproc)
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" -v "$HOME/.ciel:/pdk" \
+            -e SKY130_PDK_ROOT=/pdk \
+            "$FLOW_IMAGE" \
+            bash -lc "cd /work/$DESIGN_DIR && ./run_librelane.sh --run-tag $RUN_TAG -j $cores" \
+            2>&1 | tee flow.log
+          status=${PIPESTATUS[0]}
+          echo "status=$status" >> "$GITHUB_ENV"
+          exit 0
 
-      # ── ASIC toolchain: OpenROAD + OpenSTA (prebuilt) ────────
-      # A 57 MiB .deb rather than a source build: OpenROAD's Bazel build is a
-      # 40+ minute affair that would not fit beside a P&R run in the job budget.
-      - name: Install OpenROAD and OpenSTA
-        run: |
-          set -u
-          url="https://github.com/Precision-Innovations/OpenROAD/releases/download/${OPENROAD_DEB_TAG}/${OPENROAD_DEB}"
-          echo "Fetching $url"
-          code=$(curl --silent --show-error --location \
-                      --retry 3 --retry-all-errors \
-                      --output /tmp/openroad.deb \
-                      --write-out '%{http_code}' "$url") || code=000
-          if [ "$code" != 200 ]; then
-            echo "::error::OpenROAD .deb download failed with HTTP $code from $url"
-            echo "Check with: gh api repos/Precision-Innovations/OpenROAD/releases/tags/$OPENROAD_DEB_TAG"
-            exit 1
-          fi
-          sudo apt-get install -y /tmp/openroad.deb
-          rm -f /tmp/openroad.deb
-          echo "openroad: $(openroad -version | head -1)"
-          echo "opensta : $(sta -version | head -1)"
-
-      # ── ASIC toolchain: Magic + Netgen (source) ──────────────
-      # Neither has a package on 22.04 and both build in seconds, so the slow
-      # part of bringing them up is only the apt step above -- which is why the
-      # build itself is safe to cache by prefix.
-      - name: Cache Magic and Netgen
-        id: cache-asic
-        uses: actions/cache@v4
-        with:
-          path: /opt/asic-tools
-          key: asic-tools-linux-x64-v1
-
-      - name: Build Magic and Netgen
-        if: steps.cache-asic.outputs.cache-hit != 'true'
-        run: |
-          set -u
-          work="$RUNNER_TEMP/tools"
-          mkdir -p "$work"
-          sudo mkdir -p "$ASIC_DIR"
-
-          echo "=== magic ==="
-          git clone --depth 1 -q https://github.com/RTimothyEdwards/magic "$work/magic"
-          cd "$work/magic"
-          ./configure --prefix="$ASIC_DIR" --with-tcl --with-tk --with-cairo
-          make -j"$(nproc)"
-          sudo make install
-
-          echo "=== netgen ==="
-          git clone --depth 1 -q https://github.com/RTimothyEdwards/netgen "$work/netgen"
-          cd "$work/netgen"
-          ./configure --prefix="$ASIC_DIR"
-          make -j"$(nproc)"
-          sudo make install
-
-          test -x "$ASIC_DIR/bin/magic"  || { echo "::error::magic was not installed to $ASIC_DIR/bin"; exit 1; }
-          test -x "$ASIC_DIR/bin/netgen" || { echo "::error::netgen was not installed to $ASIC_DIR/bin"; exit 1; }
-
-      - name: Add ASIC tools to PATH
-        run: echo "$ASIC_DIR/bin" >> $GITHUB_PATH
-
-      # ── Verify the ASIC tools the flow steps need ────────────
-      # oss-cad-suite is an FPGA/formal suite and ships none of these; they come
-      # from the OpenROAD .deb plus the two source builds above. Checked by name
-      # and version here so a broken install fails at this step rather than as a
-      # "command not found" three steps later.
-      - name: Verify ASIC toolchain
-        run: |
-          set -u
-          # Each tool spells "print my version" differently; there is no common
-          # flag. Probing them generically would report a false failure.
-          probe() {
-            case "$1" in
-              openroad) openroad -version 2>&1 | head -1 ;;
-              sta)      sta -version 2>&1 | head -1 ;;
-              magic)    magic --version 2>&1 | head -1 ;;
-              netgen)   echo quit | netgen -batch 2>&1 | head -1 ;;
-            esac
-          }
-          missing=""
-          # `sta` is OpenSTA's binary; the OpenROAD .deb installs it.
-          for tool in openroad sta magic netgen; do
-            if ! path=$(command -v "$tool" 2>/dev/null); then
-              printf '  %-8s MISSING\n' "$tool"
-              missing="$missing $tool"
-            elif ! version=$(probe "$tool"); then
-              printf '  %-8s %s (version probe failed)\n' "$tool" "$path"
-              missing="$missing $tool"
-            else
-              printf '  %-8s %-30s %s\n' "$tool" "$version" "$path"
-            fi
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::ASIC tools missing or broken:$missing"
-            echo "Place & Route, DRC and LVS cannot run. Check the OpenROAD .deb step"
-            echo "and the Magic/Netgen build, then re-run: a cached /opt/asic-tools"
-            echo "keeps a failed build from being noticed."
-            exit 1
-          fi
-          echo "ASIC toolchain present"
-
-      # ── Install SKY130 PDK ─────────────────────────────────
-      # Prebuilt, not built from source. skywater-pdk's `make timing` creates a
-      # conda environment that no longer resolves: rst_include pulls
-      # lib-log-utils, whose own dependencies (lib-parameter and
-      # bitranox-coloredlogs) are gone from PyPI. Patching those packages out
-      # would still not give a usable tree -- the skywater-pdk repository has no
-      # libs.tech/ or tech/ directories, so it cannot supply the Magic and
-      # OpenROAD technology files this flow reads. The project already uses a
-      # prebuilt sky130A for its LibreLane flow and a prebuilt gf180mcu for the
-      # GF180 arms, so CI uses the same route: ciel fetches an open_pdks build
-      # and enables it as /opt/pdk/sky130A.
-      - name: Cache SKY130 PDK
-        id: cache-pdk
-        uses: actions/cache@v4
-        with:
-          path: /opt/pdk
-          key: sky130a-ciel-${{ env.SKY130_PDK_VERSION }}
-
-      - name: Install SKY130 PDK (prebuilt, ciel)
-        if: steps.cache-pdk.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          python3 -m pip install --user --disable-pip-version-check "ciel==${CIEL_VERSION}"
-          sudo mkdir -p /opt/pdk
-          sudo chown "$(id -u):$(id -g)" /opt/pdk
-          python3 -m ciel enable \
-            --pdk sky130 \
-            --pdk-root /opt/pdk \
-            "$SKY130_PDK_VERSION"
-
-      # The install step is skipped on a cache hit, so this check always runs.
-      # A cache restores a tree but does not prove the tree is usable.
-      - name: Verify SKY130 PDK
-        run: |
-          set -euo pipefail
-          test -f "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
-          test -f "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/lef/sky130_fd_sc_hd.lef"
-          test -f "$PDK_ROOT/libs.tech/magic/sky130A.tech"
-          test -f "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/techlef/sky130_fd_sc_hd__nom.tlef"
-          echo "sky130A $SKY130_PDK_VERSION installed at $PDK_ROOT"
-
-      # ── Create build directory ───────────────────────────────
-      - name: Create build directory
-        run: mkdir -p ${{ env.BUILD_DIR }}
-
-      # ── ASIC Synthesis (Yosys) ──────────────────────────────
-      - name: ASIC Synthesis
-        working-directory: c930/asic
-        run: |
-          echo "=== Starting Yosys synthesis ==="
-          export PDK_ROOT=${{ env.PDK_ROOT }}
-          # synth_yosys.ys names the library by filename, and Yosys resolves that
-          # against its working directory, so put the PDK's copy there.
-          ln -sf "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib" \
-            sky130_fd_sc_hd__tt_025C_1v80.lib
-          yosys -s synth_yosys.ys 2>&1 | tee ${{ env.BUILD_DIR }}/synth.log
-          echo "=== Synthesis complete ==="
-          ls -la ${{ env.BUILD_DIR }}/c930_soc_synth.v
-
-      # ── Gate count report ───────────────────────────────────
-      - name: Gate count report
-        working-directory: c930/asic
-        run: |
-          echo "=== Gate count estimation ==="
-          python3 estimate_gates.py --sky130 2>&1 | tee ${{ env.BUILD_DIR }}/gate_count.txt || true
-
-      # ── Physical Design (OpenROAD) ──────────────────────────
-      - name: Physical Design (Place & Route)
-        working-directory: c930/asic
-        run: |
-          echo "=== Starting OpenROAD P&R ==="
-          export PDK_ROOT=${{ env.PDK_ROOT }}
-          openroad -exit flow_openroad.tcl 2>&1 | tee ${{ env.BUILD_DIR }}/pnr.log
-          echo "=== Physical design complete ==="
-          ls -la ${{ env.BUILD_DIR }}/c930_soc_routed.gds
-
-      # ── DRC (Magic) ─────────────────────────────────────────
-      - name: Design Rule Check (DRC)
-        working-directory: c930/asic
-        run: |
-          echo "=== Running DRC ==="
-          export PDK_ROOT=${{ env.PDK_ROOT }}
-          magic -noconsole -dnull \
-            -c "tech read ${PDK_ROOT}/sky130_fd_sc_hd/sky130_fd_sc_hd.tech" \
-            -c "gds read ${{ env.BUILD_DIR }}/c930_soc_routed.gds" \
-            -c "drc list" \
-            -c "drc catchall" \
-            -c "quit" 2>&1 | tee ${{ env.BUILD_DIR }}/drc.log
-          echo "=== DRC complete ==="
-          # Check for DRC errors
-          if grep -q "^DRC found 0 errors" ${{ env.BUILD_DIR }}/drc.log; then
-            echo "✅ DRC PASSED — 0 errors"
-          else
-            echo "⚠️ DRC reported issues — check log"
-            tail -20 ${{ env.BUILD_DIR }}/drc.log
-          fi
-
-      # ── LVS (Netgen) ────────────────────────────────────────
-      - name: Layout vs. Schematic (LVS)
-        working-directory: c930/asic
-        run: |
-          echo "=== Running LVS ==="
-          export PDK_ROOT=${{ env.PDK_ROOT }}
-          # Generate schematic netlist from synthesis output
-          cp ${{ env.BUILD_DIR }}/c930_soc_synth.v ${{ env.BUILD_DIR }}/c930_soc_schematic.v
-          # Run Netgen LVS
-          netgen -batch \
-            "compare_circuits {layout ${{ env.BUILD_DIR }}/c930_soc_routed.v} {schematic ${{ env.BUILD_DIR }}/c930_soc_schematic.v}" \
-            -json ${{ env.BUILD_DIR }}/lvs_report.json \
-            2>&1 | tee ${{ env.BUILD_DIR }}/lvs.log
-          echo "=== LVS complete ==="
-          # Check LVS result
-          if grep -q "circuits match" ${{ env.BUILD_DIR }}/lvs.log; then
-            echo "✅ LVS PASSED — netlists match"
-          else
-            echo "⚠️ LVS reported mismatches — check log"
-            tail -20 ${{ env.BUILD_DIR }}/lvs.log
-          fi
-
-      # ── Timing report ───────────────────────────────────────
-      - name: Timing summary
-        working-directory: c930/asic
-        run: |
-          echo "=== Timing summary ==="
-          if [ -f ${{ env.BUILD_DIR }}/c930_soc_routed.rpt ]; then
-            head -50 ${{ env.BUILD_DIR }}/c930_soc_routed.rpt
-          else
-            echo "Timing report not found"
-          fi
-
-      # ── Area report ─────────────────────────────────────────
-      - name: Area summary
-        working-directory: c930/asic
-        run: |
-          echo "=== Area summary ==="
-          if [ -f ${{ env.BUILD_DIR }}/c930_soc_routed.rpt ]; then
-            grep -A5 "Design area" ${{ env.BUILD_DIR }}/c930_soc_routed.rpt || true
-          fi
-
-      # ── Generate DRC/LVS summary for PR comment ─────────────
-      - name: Generate CI summary
+      - name: Report
         if: always()
         run: |
-          SUMMARY="## GDS Build Summary\n\n"
-          SUMMARY+="| Step | Status |\n|------|--------|\n"
-
-          if [ -f ${{ env.BUILD_DIR }}/c930_soc_synth.v ]; then
-            SUMMARY+="| Synthesis | ✅ Complete |\n"
-          else
-            SUMMARY+="| Synthesis | ❌ Failed |\n"
-          fi
-
-          if [ -f ${{ env.BUILD_DIR }}/c930_soc_routed.gds ]; then
-            GDS_SIZE=$(du -h ${{ env.BUILD_DIR }}/c930_soc_routed.gds | cut -f1)
-            SUMMARY+="| P&R | ✅ Complete ($GDS_SIZE) |\n"
-          else
-            SUMMARY+="| P&R | ❌ Failed |\n"
-          fi
-
-          if [ -f ${{ env.BUILD_DIR }}/drc.log ]; then
-            if grep -q "DRC found 0 errors" ${{ env.BUILD_DIR }}/drc.log; then
-              SUMMARY+="| DRC | ✅ Passed (0 errors) |\n"
+          run="$DESIGN_DIR/librelane/runs/$RUN_TAG"
+          m="$run/final/metrics.json"
+          if [ -f "$m" ]; then
+            if [ "${status:-1}" = 0 ]; then
+              echo "## SKY130 GDS: passed" >> "$GITHUB_STEP_SUMMARY"
             else
-              DRC_ERRORS=$(grep "DRC found" ${{ env.BUILD_DIR }}/drc.log | tail -1)
-              SUMMARY+="| DRC | ⚠️ Issues ($DRC_ERRORS) |\n"
+              echo "## SKY130 GDS: flow exited ${status:-?}" >> "$GITHUB_STEP_SUMMARY"
             fi
-          else
-            SUMMARY+="| DRC | ❌ Not run |\n"
-          fi
-
-          if [ -f ${{ env.BUILD_DIR }}/lvs.log ]; then
-            if grep -q "circuits match" ${{ env.BUILD_DIR }}/lvs.log; then
-              SUMMARY+="| LVS | ✅ Passed |\n"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            if command -v python3 >/dev/null 2>&1; then
+              python3 "$DESIGN_DIR/librelane/metrics_table.py" "$m" \
+                >> "$GITHUB_STEP_SUMMARY"
             else
-              SUMMARY+="| LVS | ⚠️ Mismatches |\n"
+              {
+                echo '```'
+                head -c 4000 "$m"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
             fi
+            ls -lh "$run/final/gds/" >> "$GITHUB_STEP_SUMMARY" || true
           else
-            SUMMARY+="| LVS | ❌ Not run |\n"
+            echo "No final metrics: the flow stopped before sign-off. See flow.log." \
+              >> "$GITHUB_STEP_SUMMARY"
           fi
+          # The step that stopped the flow, and the end of its log.
+          last=$(ls -d "$run"/*/ 2>/dev/null | sort -V | tail -1)
+          if [ -n "$last" ]; then
+            echo "Last step: $last"
+            for f in $(ls -t "$last"*.log 2>/dev/null | head -1); do echo "== $f"; tail -60 "$f"; done
+          fi
+          echo "== flow.log"; tail -80 flow.log || true
 
-          echo -e "$SUMMARY" >> $GITHUB_STEP_SUMMARY
-
-      # ── Archive build artifacts ──────────────────────────────
-      - name: Archive GDS
+      - name: Upload results
+        if: always()
         uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: grx930-sky130-gds
           path: |
-            c930/asic/build/c930_soc_routed.gds
-            c930/asic/build/c930_soc_routed.v
-            c930/asic/build/c930_soc_routed.spef
-          retention-days: 90
-
-      - name: Archive build logs
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: grx930-build-logs
-          path: |
-            c930/asic/build/synth.log
-            c930/asic/build/pnr.log
-            c930/asic/build/drc.log
-            c930/asic/build/lvs.log
-            c930/asic/build/lvs_report.json
-            c930/asic/build/gate_count.txt
+            c930/asic/librelane/runs/ci/final/
+            c930/asic/librelane/runs/ci/*/*.log
+            c930/asic/librelane/runs/ci/*/reports/
+            c930/asic/librelane/boot_hex.yaml
+            flow.log
+          if-no-files-found: warn
           retention-days: 30
 
-      # ── Fail the job if critical steps failed ────────────────
-      - name: Final check
-        if: always()
+      # The flow runs as root in the container. A self-hosted runner keeps its
+      # workspace, and the next checkout cannot clean root-owned files.
+      - name: Return run files to the runner user
+        if: always() && runner.environment == 'self-hosted'
         run: |
-          if [ ! -f ${{ env.BUILD_DIR }}/c930_soc_routed.gds ]; then
-            echo "❌ GDS generation failed — no output file"
-            exit 1
-          fi
-          echo "✅ GDS generation successful"
-          echo "GDS file: ${{ env.BUILD_DIR }}/c930_soc_routed.gds"
-          ls -lh ${{ env.BUILD_DIR }}/c930_soc_routed.gds
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" "$FLOW_IMAGE" \
+            chown -R "$(id -u):$(id -g)" "/work/$DESIGN_DIR/librelane/runs" 2>/dev/null || true
+
+      - name: Verdict
+        run: exit "${status:-1}"
