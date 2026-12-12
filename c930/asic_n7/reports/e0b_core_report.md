@@ -1208,6 +1208,20 @@ lane-select path, the late array-write path is the read-data bit
 `u_riscv_core_dcache_top.dcache_memory.read_data_reg[219]`, not the
 lane-select path.
 
+After the array cut, the worst paths are one family.  Both corners
+start at `alu_result_ex_mem[0]` (`_179051_` at TT, `_179257_` at SS) and
+fan out to controller and pipe flops.  The top five at TT are
+`_170963_` (−651.22 ps), `_179114_` (−649.96), `_170931_` (−647.19),
+`_179113_` (−646.62) and `_170930_` (−645.27).  The top five at SS are
+`_179320_` (−1476.10 ps), `_179261_` (−1473.56), `_179284_`
+(−1470.54), `_180042_` (−1470.50) and `_179319_` (−1470.08).  The
+spread is about 6 ps at each corner.  The only common node is the
+source; the source buffers add about 77 ps at TT and 297 ps at SS, and
+the endpoint logic is 1.48 ns and 2.03 ns.  The −200 ps rule is not
+reachable with one change; it needs two or three pipeline stages across
+the address and controller cone.  A two-stage fanout split reaches
++77 ps on the SS fanout path, but the design next path is not measured.
+
 The probe artifacts are `build/probe/e0b_pipemap.ys`,
 `build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
 `build/probe/e0b_synth_TT_pipemap_attr.ys`, its log and netlist,
@@ -1218,8 +1232,10 @@ are `build/probe/dcache_mem_cut.sv`, `build/probe/run_cut_build.sh`,
 `build/probe/cut_run.log`, `build/probe/cut_TT_attr.v`,
 `build/probe/cut_SS_attr.v`, `build/probe/cut_sta_TT.log` and
 `build/probe/cut_sta_SS.log`.  The data-side probe artifacts are
-`build/probe/path_side.py`, `build/probe/side_TT.txt` and
-`build/probe/side_SS.txt`.
+`build/probe/path_side.py`, `build/probe/side_TT.txt`,
+`build/probe/side_SS.txt`, `build/probe/arraynet_TT.log`,
+`build/probe/arraynet_SS.log`, `build/probe/fanout_TT.log` and
+`build/probe/fanout_SS.log`.
 
 The hold logic is not the first path.  Both corners still miss the −200 ps
 rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
