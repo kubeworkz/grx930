@@ -21,11 +21,20 @@ on:
       - 'c930/rtl/**'
       - 'c930/rv64imac/**'
       - 'c930/asic/**'
+      # A change to this file must test this file; without this entry a
+      # workflow-only pull request never runs the workflow it changes.
+      - '.github/workflows/build-gds.yml'
   workflow_dispatch:  # Allow manual trigger
 
 env:
   BUILD_DIR: c930/asic/build
   PDK_ROOT: /opt/pdk/sky130A
+  # The prebuilt sky130A this job installs. The commit is the open_pdks commit
+  # the project's GF180 arms already pin (build/production/baseline/stage0/
+  # IDENTITY.md), so CI and the local flows use one PDK tree. The cache key
+  # below carries the same value; change both together.
+  SKY130_PDK_VERSION: 792ef67037d74c8c51811eab3ce23cf793491296
+  CIEL_VERSION: '3.3.0'
   OSSCAD_DIR: /opt/oss-cad-suite
   # oss-cad-suite dates its releases twice, in two different spellings: the
   # release *tag* is YYYY-MM-DD and the *asset* filename is YYYYMMDD. They are
@@ -230,46 +239,46 @@ jobs:
           fi
           echo "ASIC toolchain present"
 
-      # ── Install SKY130 PDK ──────────────────────────────────
+      # ── Install SKY130 PDK ─────────────────────────────────
+      # Prebuilt, not built from source. skywater-pdk's `make timing` creates a
+      # conda environment that no longer resolves: rst_include pulls
+      # lib-log-utils, whose own dependencies (lib-parameter and
+      # bitranox-coloredlogs) are gone from PyPI. Patching those packages out
+      # would still not give a usable tree -- the skywater-pdk repository has no
+      # libs.tech/ or tech/ directories, so it cannot supply the Magic and
+      # OpenROAD technology files this flow reads. The project already uses a
+      # prebuilt sky130A for its LibreLane flow and a prebuilt gf180mcu for the
+      # GF180 arms, so CI uses the same route: ciel fetches an open_pdks build
+      # and enables it as /opt/pdk/sky130A.
       - name: Cache SKY130 PDK
         id: cache-pdk
         uses: actions/cache@v4
         with:
           path: /opt/pdk
-          key: sky130a-pdk-v1
+          key: sky130a-ciel-${{ env.SKY130_PDK_VERSION }}
 
-      - name: Install SKY130 PDK
+      - name: Install SKY130 PDK (prebuilt, ciel)
         if: steps.cache-pdk.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
+          python3 -m pip install --user --disable-pip-version-check "ciel==${CIEL_VERSION}"
           sudo mkdir -p /opt/pdk
-          cd /tmp
-          # No --depth 1: the PDK's scripts/make/git.mk computes its version with
-          # `git describe --long`, which needs the tag and an ancestor to count
-          # from. A shallow clone has neither and stops the make with "Version
-          # value could not be determined", which is what killed this step. The
-          # whole history is 12 MB, so there was nothing to gain by truncating it.
-          git clone -q https://github.com/google/skywater-pdk.git
-          cd skywater-pdk
-          make timing
-          # `make timing` exits 0 having built nothing: the libraries it converts
-          # are git submodules this step never initialises, so the loop finds no
-          # `cells` directory and skips every library. Assert on the tree it is
-          # supposed to produce rather than on make's exit code, so the failure
-          # names its cause instead of surfacing as a cp error four lines down.
-          if [ ! -d libs.ref/sky130_fd_sc_hd ]; then
-            echo "::error::make timing produced no libs.ref/sky130_fd_sc_hd"
-            echo "The library trees under libraries/sky130_fd_sc_hd/* are submodules and are"
-            echo "empty here, so there were no cells to convert -- and the conversion runs"
-            echo "through the conda environment in third_party/make-env, which this step"
-            echo "does not create either. Either initialise the submodules and provide that"
-            echo "environment, or install the sky130A PDK prebuilt instead."
-            exit 1
-          fi
-          sudo cp -r libs.ref/sky130_fd_sc_hd /opt/pdk/sky130A/
-          sudo cp -r libs.tech/magic /opt/pdk/sky130A/
-          sudo cp -r libs.tech/openroad /opt/pdk/sky130A/
-          sudo cp -r tech/magic /opt/pdk/sky130A/
-          echo "PDK installed at /opt/pdk/sky130A"
+          sudo chown "$(id -u):$(id -g)" /opt/pdk
+          python3 -m ciel enable \
+            --pdk sky130 \
+            --pdk-root /opt/pdk \
+            "$SKY130_PDK_VERSION"
+
+      # The install step is skipped on a cache hit, so this check always runs.
+      # A cache restores a tree but does not prove the tree is usable.
+      - name: Verify SKY130 PDK
+        run: |
+          set -euo pipefail
+          test -f "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
+          test -f "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/lef/sky130_fd_sc_hd.lef"
+          test -f "$PDK_ROOT/libs.tech/magic/sky130A.tech"
+          test -f "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/techlef/sky130_fd_sc_hd__nom.tlef"
+          echo "sky130A $SKY130_PDK_VERSION installed at $PDK_ROOT"
 
       # ── Create build directory ───────────────────────────────
       - name: Create build directory
@@ -281,6 +290,10 @@ jobs:
         run: |
           echo "=== Starting Yosys synthesis ==="
           export PDK_ROOT=${{ env.PDK_ROOT }}
+          # synth_yosys.ys names the library by filename, and Yosys resolves that
+          # against its working directory, so put the PDK's copy there.
+          ln -sf "$PDK_ROOT/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib" \
+            sky130_fd_sc_hd__tt_025C_1v80.lib
           yosys -s synth_yosys.ys 2>&1 | tee ${{ env.BUILD_DIR }}/synth.log
           echo "=== Synthesis complete ==="
           ls -la ${{ env.BUILD_DIR }}/c930_soc_synth.v
