@@ -155,6 +155,9 @@ jobs:
             echo "${NEED_RAM_GB} GiB RAM and no 6 h job ceiling (Settings -> Secrets and"
             echo "variables -> Actions -> Variables). The hosted runner cannot carry it;"
             echo "see README.md, 'SKY130 flow'."
+            echo "A bigger runner is not the only blocker: the config has no floorplan"
+            echo "yet (MACROS carry no instances placement), so even there the flow stops"
+            echo "at floorplan and no GDS is written."
             exit 1
           fi
 
@@ -234,17 +237,19 @@ jobs:
               echo "## SKY130 GDS: flow exited ${status:-?}" >> "$GITHUB_STEP_SUMMARY"
             fi
             echo >> "$GITHUB_STEP_SUMMARY"
-            if command -v python3 >/dev/null 2>&1; then
-              python3 "$DESIGN_DIR/librelane/metrics_table.py" "$m" \
-                >> "$GITHUB_STEP_SUMMARY"
+            python3 "$DESIGN_DIR/librelane/metrics_table.py" "$m" \
+              >> "$GITHUB_STEP_SUMMARY" || {
+              echo 'The table helper failed; raw metrics.json:'
+              echo '```'
+              head -c 4000 "$m"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ -d "$run/final/gds" ]; then
+              ls -lh "$run/final/gds/" >> "$GITHUB_STEP_SUMMARY"
             else
-              {
-                echo '```'
-                head -c 4000 "$m"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
+              echo "No final GDS: the flow stopped before sign-off." \
+                >> "$GITHUB_STEP_SUMMARY"
             fi
-            ls -lh "$run/final/gds/" >> "$GITHUB_STEP_SUMMARY" || true
           else
             echo "No final metrics: the flow stopped before sign-off. See flow.log." \
               >> "$GITHUB_STEP_SUMMARY"
