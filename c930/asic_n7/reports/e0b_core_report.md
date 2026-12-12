@@ -1188,20 +1188,19 @@ the −200 ps rule, so it is not built.
 
 The data-side probe names the limiter.  The late path enters the array
 mux `_103504_` at A3, the net `_048331_` (TT) / `_048490_` (SS), not at
-the byte-enable side.  The A3 cone is the write-data lane mux; the
-line-write data bit on that side is `wr_data_all[254]`.  The path's
-side inputs, read from the attribute netlists and named through the
-probe netlist, give `u_riscv_core_pipe_wd_ex_mem.o_pipe_out[34]` at
-both corners, plus
+the byte-enable side.  The A3 cone is the lane-select path into the
+mux; the line-write data bit on the A3 side is `wr_data_all[254]`.
+The path's side inputs, read from the attribute netlists and named
+through the probe netlist, give
+`u_riscv_core_pipe_wd_ex_mem.o_pipe_out[34]` at both corners, plus
 `u_riscv_core_dcache_top.dcache_memory.read_data_reg[40]` at TT and
 `read_data_reg[52]` at SS.  The mux's other inputs are address bits 3
 and 4, the flop `_181592_`, and the fill bit
 `i_block_from_axi_data_cache[254]`.  The store-data bit is the same at
-both corners; the read-data bit changes with the corner.  Both are early
-data sources, not the late path: the late path is the address-to-lane
-mux select, so the limiter is the write-data lane mux, not the lane-31
-enable `be_all[31]`.  The cut target is the write-data lane mux, not the
-byte-enable decode.
+both corners; the read-data bit changes with the corner.  Both are side
+inputs to the early gates, not the A3 path: the late path is the
+address-to-lane select, so the limiter is the lane-select path into the
+write-data mux, not the lane-31 enable `be_all[31]`.
 
 The probe artifacts are `build/probe/e0b_pipemap.ys`,
 `build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
