@@ -655,7 +655,7 @@ Alternatively, move the `pc`/`imm` input muxes in front of the IF/ID
 register.  The earlier claim that the branch-target alignment is no
 longer the limiter is stale for this RTL.  Measure both corners.  The
 2026-12-11 addendum shows the hold run's first paths are the D-cache
-read-data mux, not the target adder.
+byte-lane write-enable cone, not the target adder.
 
 #### Target-adder cut measurement
 
@@ -1128,20 +1128,47 @@ The hold logic's whole-run cost is 47.16 ps of WNS and 363,381.25 ps of TNS
 at TT, and 181.11 ps of WNS and 582,145.50 ps of TNS at SS.  Area is 3 µm²
 larger at TT and unchanged at SS.
 
-Both new first paths are the D-cache read-data mux, not the result-hold
-path.  TT runs from a `riscv_core_pipe` register bit (`_179051_`) to a bit
-of the 64-bit D-cache read-data register (`_172082_`), through the word mux
-that selects `i_block_from_axi_data_cache[254]` (`_103504_` -> `_108498_`).
-SS runs from `_179257_` to `_172288_` through the same mux (`_103687_` ->
-`_108672_`).  The startpoint is a `riscv_core_pipe` bit on the D-cache
-select side; the endpoint is the read-data capture register.  The TT and SS
-attribute netlists (`build/riscv_core_top_e0b_TT_attr.v`,
-`build/e0b_synth_TT_attr.log`, `build/riscv_core_top_e0b_SS_attr.v`,
-`build/e0b_synth_SS_attr.log`) come from `scripts/e0b_synth_TT_attr.ys` and
-`scripts/e0b_synth_SS_attr.ys`; both give the startpoint `src` as
-`riscv_core_pipe.sv:26.1-43.4`.  The gates lose their `src` after ABC, so
-the rest of the cone is read from the flat netlists.  SS is the same cone
-with shifted cell names.
+Both new first paths are the D-cache byte-lane write-enable cone, not
+the result-hold path.  A cutmap probe on the current netlist names the
+startpoint at both corners as
+`u_riscv_core_pipe_alu_result_ex_mem.o_pipe_out[0]`: TT `_179051_`, SS
+`_179257_`.  That is the EX/MEM ALU-result bit 0, which is the D-cache
+address bit 0.  The probe sets `probe_reg` after `dfflibmap`; after the
+`probe_reg` lines are removed, the probe netlists are byte-identical to
+the attribute netlists
+(`build/probe/riscv_core_top_e0b_TT_pipemap_attr.v`,
+`build/probe/riscv_core_top_e0b_SS_pipemap_attr.v`).  The TT and SS
+startpoints have the same D and QN nets (`_025107_`, `_007628_`), so they
+are one RTL bit.
+
+The endpoints `_172082_` (TT) and `_172288_` (SS) are D-cache
+line-array bits that capture line bit 254, not read-data registers.
+The endpoint cells are `DFFHQNx1` flops with no reset.  The probe names
+`u_riscv_core_dcache_top.dcache_memory.read_data_reg[254]` as a
+different flop (`_181931_` at TT, `_182137_` at SS, both
+`DFFASRHQNx1`, D `_028081_`), so the path does not reach the read-data
+register.  The path is the lane-31 byte-enable compare: the last gates
+are the carry chain `_102664_`/`_102665_`/`_102666_` at TT
+(`_102844_`/`_102845_`/`_102846_` at SS), and the compare output
+`_048331_` drives the `_103504_` OAI32 A3 (`_048490_` at SS).  That A3
+is the `wr_base + wr_nbytes` compare that feeds `be_all[31]`.  The same
+gate also takes the fill bit `i_block_from_axi_data_cache[254]`
+(`_049056_` at TT, `_049218_` at SS) and the shifted store value
+(`wr_shifted`); they are side inputs, not the path.  The exact D-cache
+signal on the path is the lane-31 byte enable `be_all[31]` from the
+`WRITE_DECODE` block of `riscv_core_dcache_memory.sv`; the gate output is the
+line-write data bit `wr_data_all[254]`, and each endpoint is a
+`DATA_MEM` bit for line bit 254.  The earlier "D-cache read-data mux"
+label is wrong.
+
+The gates lose their `src` after ABC, so the rest of the cone is read
+from the flat netlists.  SS is the same cone with shifted cell names.
+The probe artifacts are `build/probe/e0b_pipemap.ys`,
+`build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
+`build/probe/e0b_synth_TT_pipemap_attr.ys`, its log and netlist,
+`build/probe/e0b_synth_SS_pipemap_attr.ys`, its log and netlist, and the
+`build/probe/make_pipe_cutmap.js`, `build/probe/parse_pipe_cutmap.js`
+and `build/probe/make_pipe_probe.js` helpers.
 
 The hold logic is not the first path.  Both corners still miss the −200 ps
 rule: TT by 471.98 ps and SS by 1343.52 ps.  G1 stays closed.
