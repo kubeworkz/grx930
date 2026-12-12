@@ -1219,8 +1219,17 @@ spread is about 6 ps at each corner.  The only common node is the
 source; the source buffers add about 77 ps at TT and 297 ps at SS, and
 the endpoint logic is 1.48 ns and 2.03 ns.  The −200 ps rule is not
 reachable with one change; it needs two or three pipeline stages across
-the address and controller cone.  A two-stage fanout split reaches
+the address and controller cone.  The two-stage model gives about
 +77 ps on the SS fanout path, but the design next path is not measured.
+
+Decision: stop the E0b timing work and do not build the fanout
+pipeline.  The address and controller fanout is a wide family; one
+change does not close it, and two or three pipeline stages are needed
+across the whole cone.  The array cut costs about 600 registers, two
+stages of 256 data and 32 select bits, and two cycles.  The measured
+changes do not close the −200 ps rule: the two-stage model gives about
++77 ps on the SS fanout path, and the design next path is not measured.
+The probe results stay; G1 stays closed.
 
 The probe artifacts are `build/probe/e0b_pipemap.ys`,
 `build/probe/e0b_pipemap.log`, `build/probe/e0b_pipemap_map.txt`,
