@@ -1,0 +1,34 @@
+READ 96.8 s
+top: layout="grx930_test_chip" schematic="GRX930_TEST_CHIP" status=NoMatch
+layout top pins=125206; pins with VDD/VSS in the name (1): ["VDD,VSS,_048013_,_056278_,_056711_,_056754_,_069801_,_070786_,_075473_,_076858_,_083692_"]
+schematic top pins=11; pins with VDD/VSS in the name (2): ["VDD", "VSS"]
+== non-Match net pairs in top
+  Mismatch   layout="(nil)"                schematic="VDD"                  L[pins=-] S[pins=1]
+  Mismatch   layout="(nil)"                schematic="VSS"                  L[pins=-] S[pins=1]
+  Mismatch   layout="(nil)"                schematic="_056278_"             L[pins=-] S[pins=0]
+  Mismatch   layout="(nil)"                schematic="_056711_"             L[pins=-] S[pins=0]
+  Mismatch   layout="(nil)"                schematic="_056754_"             L[pins=-] S[pins=0]
+  Mismatch   layout="(nil)"                schematic="_069801_"             L[pins=-] S[pins=0]
+  Mismatch   layout="(nil)"                schematic="_070786_"             L[pins=-] S[pins=0]
+  Mismatch   layout="(nil)"                schematic="_075473_"             L[pins=-] S[pins=0]
+  Mismatch   layout="$13197"               schematic="(nil)"                L[pins=0] S[pins=-]
+  Mismatch   layout="$13351"               schematic="(nil)"                L[pins=0] S[pins=-]
+  Mismatch   layout="$13429"               schematic="(nil)"                L[pins=0] S[pins=-]
+  Mismatch   layout="$13982"               schematic="(nil)"                L[pins=0] S[pins=-]
+  Mismatch   layout="$14138"               schematic="(nil)"                L[pins=0] S[pins=-]
+  Mismatch   layout="$14384"               schematic="_048013_"             L[pins=0] S[pins=0]
+  Mismatch   layout="$14617"               schematic="_076858_"             L[pins=0] S[pins=0]
+  Mismatch   layout="$61726"               schematic="_083692_"             L[pins=0] S[pins=0]
+  Mismatch   layout="VDD,VSS,_048013_,_056278_,_056711_,_056754_,_069801_,_070786_,_075473_,_076858_,_083692_" schematic="(nil)"                L[pins=1] S[pins=-]
+  Mismatch   layout="_066003_"             schematic="_066003_"             L[pins=1] S[pins=0]
+  total non-Match net pairs: 18
+== nets named exactly VDD or VSS (case-insensitive) in the top circuit
+  layout: 0 net(s) []
+  schematic: 2 net(s) ["VDD", "VSS"]
+== net names that are comma-joined lists in the top circuit
+  layout: 3 comma-joined net name(s)
+    _092203_,o_uart_txd
+    _090974_[27],o_gpio[3]
+    VDD,VSS,_048013_,_056278_,_056711_,_056754_,_069801_,_070786_,_075473_,_076858_,_083692_
+  schematic: 0 comma-joined net name(s)
+DONE 107.2 s

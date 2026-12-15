@@ -485,9 +485,43 @@ Deep+pruned compare on `grx930_test_chip_macro_tied_via3.gds` (`lvs/deep_tied10`
 
 The tie changed the layout netlist by one net: 132,155 nets, 125,206 named nets and 125,206
 top-level pins against 132,156, 125,207 and 125,207 on deep_tied5; the surplus is +6,939. Which two
-nets merged is not probed. The verdict is still MISMATCH: 18 net mismatches, and the example list
-still names `VDD` and `VSS` as schematic nets with no layout match (`layout=(nil)`); 4 both-sided
-non-Match nets against 5 on deep_tied5.
+nets merged is answered in attempt 14. The verdict is still MISMATCH: 18 net mismatches, and the
+example list still names `VDD` and `VSS` as schematic nets with no layout match (`layout=(nil)`);
+4 both-sided non-Match nets against 5 on deep_tied5.
+
+Attempt 14 (why VDD and VSS stay unpaired; what the tie changed for the top-level VDD pin): read
+from the existing `lvs/deep_tied10/report.lvsdb` with `probe_vdd_pair.rb` (`vdd_pair_probe.txt` in
+`deep_tied10/` and `deep_tied5/`); line numbers below are in `report.lvsdb`.
+
+- The layout top circuit has no net named `VDD` or `VSS` (`probe_vdd_pair.txt`: layout 0, schematic
+  2; the report text gives schematic nets 10 `VDD` and 11 `VSS`, each a top-level pin P(10)/P(11)).
+  In the layout netlist the two supplies are one net, 132155 (line 4423025): it has 974,495
+  instance pin connections and touches all 297,890 instances; all 172,680 `filltie` instances put
+  both pins on it (`P(0 132155)` / `P(1 132155)`, e.g. line 9919213), and a `clkinv_1` instance
+  puts its two supply pins on it too (line 8905675). The cell definitions keep `VDD` and `VSS`
+  separate (e.g. `filltie` at line 5635: `N(1 I(VDD))`, `N(2 I(VSS))`).
+- Net 132155 is named `VDD,VSS,_048013_,_056278_,_056711_,_056754_,_069801_,_070786_,_075473_,_076858_,_083692_`:
+  KLayout joins all labels on one net with commas (two other layout nets are `_092203_,o_uart_txd`
+  and `_090974_[27],o_gpio[3]`). The net holds 273,961 `VDD` and 273,961 `VSS` labels on metal1
+  (34/10), one `VDD` and one `VSS` on metal3 (42/10), the two boundary labels `VDD` and `VSS` on
+  metal5 (81/10), six metal2 names (36/10, incl. `_075473_`) and three metal3 names (`_056278_`,
+  `_056711_`, `_056754_`). It has one top-level pin, P(132155) (line 8562891), with the comma name.
+- The xref has `N(() 10 0)` (schematic VDD), `N(() 11 0)` (schematic VSS), `N(() 14450 0)`
+  (schematic `_075473_`) and `N(132155 () 0)` (the layout net) at lines 12664648, 12664649,
+  12664655 and 12664664. Because the layout has one supply net with both names, no layout net
+  carries either name alone, so neither schematic net has a layout partner. `deep_tied2/xref.txt`
+  lines 96-97 show the same unpaired VDD and VSS before the via.
+- What the tie changed: `deep_tied5` (via1 only) had, next to the comma net 132156 (10 names, no
+  `_075473_`; 547,932 labels; 3,001,331 shapes; pin P(132156)), a separate layout net 19029 named
+  `_075473_` (line 1427081; 2,553 shapes; 3 labels: two `VDD` on metal1 and `_075473_` on metal2;
+  pin P(19029), line 8456407), paired with schematic 14450 `_075473_` (`N(19029 14450 0)`). In
+  `deep_tied10` the via2 merged net 19029 into the comma net: 547,935 labels (+3: the two `VDD` and
+  `_075473_`), 3,003,885 shapes (+2,554: 2,553 + the new via2 cut), the top-level pin is P(132155)
+  and its name gained `_075473_`, the layout net `_075473_` and its pin are gone, and schematic
+  `_075473_` is now `N(() 14450 0)` (no layout partner). Net and pin ids above the old 19029 move
+  down by one (id 19029 now belongs to `_031429_`, old id 19030). That is the one net, one named
+  net and one pin less in the table above. The VDD and VSS pairs stay unpaired; only `_075473_`
+  changed from a both-sided Mismatch to schematic-only.
 
 ### EFUSE check (skip scope): 0 devices
 
