@@ -1,0 +1,17 @@
+dbu=0.001 cells=56
+top bbox=(0,0;3048000,4238000)
+== top cell shapes (own shapes, no children)
+  34/0     shapes=58074     texts=0       bbox=(122085,281125;3048000,3706875)
+  34/10    shapes=0         texts=904     bbox=
+  36/0     shapes=415281    texts=0       bbox=(86780,0;3042180,4238000)
+  35/0     shapes=1         texts=0       bbox=(256470,1901000;256730,1901260)
+  42/0     shapes=195758    texts=0       bbox=(0,10160;3045880,4231760)
+  38/0     shapes=1         texts=0       bbox=(256470,1910870;256730,1911130)
+  46/0     shapes=42533     texts=0       bbox=(13480,0;3045080,4238000)
+  40/0     shapes=2         texts=0       bbox=(1373000,1032700;1428240,1038640)
+  81/0     shapes=1080      texts=0       bbox=(0,3280;3048000,4236160)
+  36/10    shapes=0         texts=97091   bbox=
+  46/10    shapes=0         texts=794     bbox=
+  42/10    shapes=0         texts=26432   bbox=
+  81/10    shapes=0         texts=2       bbox=
+DONE

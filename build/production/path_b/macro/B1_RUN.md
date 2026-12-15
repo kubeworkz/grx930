@@ -523,6 +523,48 @@ from the existing `lvs/deep_tied10/report.lvsdb` with `probe_vdd_pair.rb` (`vdd_
   net and one pin less in the table above. The VDD and VSS pairs stay unpaired; only `_075473_`
   changed from a both-sided Mismatch to schematic-only.
 
+Attempt 15 (where the layout connects VDD to VSS): read from the final macro GDS
+(`grx930_test_chip_macro_tied_via3.gds`, sha256 7a1137b9..., the input of `lvs/deep_tied10`) with
+`probe_short/where_short.rb` and `probe_short/check_bridge.rb` (layer table: `probe_short/gds_layers.rb`);
+outputs are beside the scripts.
+
+- Metal stack only (M1-M5, via1-via4; the `general_connections.lvs` layer pairs; contacts, active,
+  poly and wells are not in this probe): the set that starts at the VDD boundary label on M5
+  (0.5, 4230.64 um) and the set that starts at the VSS boundary label on M5 (0.5, 8.8 um) meet
+  on M4 (46/0) at probe step 1 (step 0: the M5 rail plus the via4 cuts it touches; step 1 adds
+  M4), in one merged M4 polygon: bbox (1372800, 0; 1428500, 4236960) nm = (1372.8, 0)-(1428.5,
+  4236.96) um.
+- The joining shape is one horizontal M4 bar, `(1372800,1032500;1428500,1033200)` nm = (1372.8,
+  1032.5)-(1428.5, 1033.2) um, 55.7 x 0.7 um, area 38.99 um^2. It is the only top-cell M4 shape
+  wider than 20 um and lower than 2 um. It spans four top-cell 1.6 um M4 grid stripes that run
+  nearly the full macro height (4238 um): VSS `(1378480,0;1380080,4236960)` and
+  `(1408480,0;1410080,4236960)` (x centers 1379.28 and 1409.28 um = 29.28 + 30k), VDD
+  `(1393480,2480;1395080,4233040)` and `(1423480,2480;1425080,4233040)` (x centers 1394.28 and
+  1424.28 um = 14.28 + 30k). The merged polygon also holds the bar's end stubs
+  `(1372800,1032500;1373500,1039800)` and `(1427800,1032500;1428500,1033600)` and other M4
+  shapes they touch.
+- M4-only virtual cut of the bar on the full macro (`check_bridge.rb`): subtract the bar shape
+  from the merged flattened M4 (29,924 polygons before, 29,945 after; the cut also splits other
+  M4 shapes that cross the bar box). Before the cut, probe points at y=2000 um on all four
+  stripes lie in one polygon, `(1372800,0;1428500,4236960)`. After the cut they lie in four
+  polygons, one per stripe: VSS `(1378480,1033200;1380080,4236960)`, VDD
+  `(1393480,1033200;1395080,4233040)`, VSS `(1408480,1033200;1410080,4236960)`, VDD
+  `(1423480,1033200;1425080,4233040)`. So the bar alone joins the four stripes on M4.
+- The two top-own via3 (40/0) shapes `(1373000,1038400;1373240,1038640)` and
+  `(1427980,1032700;1428240,1032950)` sit on the bar's stubs. Each overlaps M4 over its full
+  area and overlaps any M3 (42/0) shape by 0 nm^2: they do not touch M3 in this GDS. They are not
+  part of the bar's M4 path.
+- In die coordinates the bar is `(1814800,1474500;1870500,1475200)` nm (macro + 442 um): the fix12
+  rebuild `_076858_` A-to-G M4 segment (`build/lvs_chip/probe/fix12_rebuild.py`, EXTRA row). The
+  earlier tile audit (`build/lvs_chip/fix16_label_island_census.md` sections 11.3-11.5) names the
+  same shape as the only wide horizontal M4 connector in the tile and shows that removing it
+  from the tile's M1-M4 graph (no M5, wells, taps or substrate) leaves no VDD/VSS meet.
+- So, in the metal stack, the VDD grid and the VSS grid are joined on M4 by this bar. That is the
+  measured VDD-to-VSS link behind layout net 132155 in `deep_tied10`. `_076858_` is a label on
+  net 132155 (attempt 14); this probe does not measure how that label reaches the net. A virtual
+  cut of the bar in the full-macro M1-M5 graph was tried and stopped without a result; the cut
+  results above are the M4-only cut and the tile M1-M4 cut.
+
 ### EFUSE check (skip scope): 0 devices
 
 `py -3 check_efuse.py`:
