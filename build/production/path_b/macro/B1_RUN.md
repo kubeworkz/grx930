@@ -441,9 +441,53 @@ in both deep and flat mode; tiling was not tried on the crop. The full-macro til
 the authoritative result. The pre-fix GDS was not run through the deck, so the before/after change
 rests on the rule-level measurement: the old via1 has 0.026 um^2 outside M1 and 0.042 um^2 outside
 M2, exactly the V1.3a and V1.4a conditions.)
-The deep+pruned compare on the fixed GDS was started again (`lvs/deep_tied9`) and hung in EFUSE
-like deep_tied7/8 (16 min at 90 % CPU, no line after the skip); it was stopped, so this GDS has no
-compare counts.
+The deep+pruned compare on the fixed GDS was started again (`lvs/deep_tied9`) and stopped 17 min
+after the EFUSE line; attempt 13 shows it was not hung, only buffered (see below).
+
+Attempt 13 (why the compare looked hung; deep+pruned compare on the final GDS): the deck's Ruby
+`Logger.new($stdout)` writes to stdout without `sync`; with stdout on a file the lines are
+block-buffered (measured in the image: a line written before `sleep 5` appears only at exit). The
+last line on file was the EFUSE skip, but the deck had already gone on. A copy of the pruned deck
+with `$stdout.sync = true`, `$stderr.sync = true` and timing lines (10 added lines, only logging;
+`python build/production/path_b/macro/make_deck_sync.py` writes the deck to
+`lvs/deck_sync/gf180mcu.lvs` beside a copy of `rule_decks`) shows the real steps on the final GDS:
+
+| step | time |
+|---|---|
+| substrate connections | 5 s (01:50:07-01:50:12) |
+| `align` (layout netlist build) | 1,811 s (01:50:13-02:20:24) |
+| `compare` | 607 s (02:20:42-02:30:49) |
+| report.lvsdb write | 02:31-02:43 (412,179,895 bytes) |
+| LVS total run time | 4,884 s (81 min), verdict 02:31:03 |
+
+So the wait was in `align`, the single-threaded netlist builder (99 % of one core), not at EFUSE;
+the earlier attempts were stopped 12-17 min in, inside `align`. The extraction step was about 3x
+slower than on deep_tied5: 38 min (01:12:12-01:50:04) against 13 min (19:45:55-19:58:35). The whole
+run took 81 min against 36 min; align+compare took 40 min against 22.5 min.
+
+The run was let finish with the synced deck: verdict **MISMATCH** (exit 1,
+`lvs/deep_tied10/verdict.json`), report `report.lvsdb`, `xref.txt` (`lvsdb_xref.rb`), `netclasses.txt`
+(`lvsdb_netclasses.rb`).
+
+Deep+pruned compare on `grx930_test_chip_macro_tied_via3.gds` (`lvs/deep_tied10`):
+
+| item | tied (attempt 7) | via2 (deep_tied5) | via3 (deep_tied10) |
+|---|---|---|---|
+| layout top nets | 132,157 | 132,156 | 132,155 |
+| unnamed top nets | 6,950 | 6,949 | 6,949 |
+| named top nets (pins) | 125,207 (125,207) | 125,207 (125,207) | 125,206 (125,206) |
+| paired nets (xref) | 125,209 (a-only 7, b-only 7) | 125,209 (a-only 6, b-only 7) | 125,208 (a-only 6, b-only 8) |
+| net_Match / net mismatches | 125,719 / 18 | 125,718 / 18 | 125,718 / 18 |
+| compare sub_Mismatch | 484,519 | 484,520 | 484,521 |
+| pin_Match | 125,559 | 125,559 | 125,558 |
+| surplus | +6,941 | +6,940 | +6,939 |
+| verdict | mismatch | mismatch | mismatch |
+
+The tie changed the layout netlist by one net: 132,155 nets, 125,206 named nets and 125,206
+top-level pins against 132,156, 125,207 and 125,207 on deep_tied5; the surplus is +6,939. Which two
+nets merged is not probed. The verdict is still MISMATCH: 18 net mismatches, and the example list
+still names `VDD` and `VSS` as schematic nets with no layout match (`layout=(nil)`); 4 both-sided
+non-Match nets against 5 on deep_tied5.
 
 ### EFUSE check (skip scope): 0 devices
 
