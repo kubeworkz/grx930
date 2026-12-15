@@ -5,43 +5,20 @@
 # Reads the macro GDS, flattens the top cell's shapes on the metal and via layers, and grows
 # the set of shapes reachable from the VDD boundary label and from the VSS boundary label one
 # connect step at a time (the metal-layer connect pairs of the LVS deck's general_connections.lvs,
-# held in metal_stack.rb with the layer list and the 81/10 label lookup;
+# held in metal_stack.rb with the layer list, label lookup and load/seed helpers;
 # the res/fusetop masks, contacts, active, poly and wells are not applied).  The first layer on
 # which the two sets intersect holds the joining shape.
 FILE = $file
 abort('usage: -rd file=<gds>') unless FILE
 
 load File.join(File.dirname(__FILE__), 'metal_stack.rb')
-SRC = MetalStack::SRC
 EDGES = MetalStack::EDGES
 ORDER = MetalStack::ORDER
 
 T0 = Time.now
-ly = RBA::Layout.new
-ly.read(FILE)
-top = ly.cell('grx930_test_chip')
-abort('no top cell') unless top
-puts format('READ %.1f s top=%s bbox=%s', Time.now - T0, top.name, top.bbox.to_s)
-
-regs = {}
-SRC.each do |name, infos|
-  r = RBA::Region.new
-  infos.each do |ln, dt|
-    li = ly.find_layer(ln, dt)
-    next if li.nil?
-    r.insert(top.begin_shapes_rec(li))
-  end
-  regs[name] = r.merged
-  puts format('  %-2s shapes=%-8d merged=%-8d bbox=%s', name, r.count, regs[name].count,
-              regs[name].bbox.to_s)
-end
-
+ly, top = MetalStack.read_top(FILE, T0)
+regs = MetalStack.load_regions(ly, top)
 lab = MetalStack.labels(ly, top)
-
-def seed_at(reg, pt)
-  box = RBA::Region.new(RBA::Box.new(pt.x, pt.y, pt.x + 2, pt.y + 2))
-  reg.interacting(box)
-end
 
 def expand(cur, regs, edges)
   grew = false
@@ -66,8 +43,8 @@ def expand(cur, regs, edges)
   grew
 end
 
-a = { 'm5' => seed_at(regs['m5'], lab['VDD']) }
-b = { 'm5' => seed_at(regs['m5'], lab['VSS']) }
+a = { 'm5' => MetalStack.seed_at(regs['m5'], lab['VDD']) }
+b = { 'm5' => MetalStack.seed_at(regs['m5'], lab['VSS']) }
 puts format('SEED VDD m5 polygons=%d bbox=%s', a['m5'].count, a['m5'].bbox.to_s)
 puts format('SEED VSS m5 polygons=%d bbox=%s', b['m5'].count, b['m5'].bbox.to_s)
 meet = nil

@@ -1,5 +1,5 @@
 # where_short_fast.rb -- read-only: same metal-stack two-colour connectivity as where_short.rb
-# (same layer list, connect pairs and 81/10 VDD/VSS label lookup from metal_stack.rb),
+# (same layer list, connect pairs, label lookup and helpers from metal_stack.rb),
 # but expands only the newly reached polygons (frontier) instead of the whole accumulated set.
 # Use when the plain probe has to exhaust a large network (no short found early).
 #
@@ -8,40 +8,17 @@ FILE = $file
 abort('usage: -rd file=<gds>') unless FILE
 
 load File.join(File.dirname(__FILE__), 'metal_stack.rb')
-SRC = MetalStack::SRC
 EDGES = MetalStack::EDGES
 ORDER = MetalStack::ORDER
 
 $stdout.sync = true
 T0 = Time.now
-ly = RBA::Layout.new
-ly.read(FILE)
-top = ly.cell('grx930_test_chip')
-abort('no top cell') unless top
-puts format('READ %.1f s top=%s bbox=%s', Time.now - T0, top.name, top.bbox.to_s)
-
-regs = {}
-SRC.each do |name, infos|
-  r = RBA::Region.new
-  infos.each do |ln, dt|
-    li = ly.find_layer(ln, dt)
-    next if li.nil?
-    r.insert(top.begin_shapes_rec(li))
-  end
-  regs[name] = r.merged
-  puts format('  %-2s shapes=%-8d merged=%-8d bbox=%s', name, r.count, regs[name].count,
-              regs[name].bbox.to_s)
-end
-
+ly, top = MetalStack.read_top(FILE, T0)
+regs = MetalStack.load_regions(ly, top)
 lab = MetalStack.labels(ly, top)
 
-def seed_at(reg, pt)
-  box = RBA::Region.new(RBA::Box.new(pt.x, pt.y, pt.x + 2, pt.y + 2))
-  reg.interacting(box)
-end
-
-a_vis = { 'm5' => seed_at(regs['m5'], lab['VDD']) }
-b_vis = { 'm5' => seed_at(regs['m5'], lab['VSS']) }
+a_vis = { 'm5' => MetalStack.seed_at(regs['m5'], lab['VDD']) }
+b_vis = { 'm5' => MetalStack.seed_at(regs['m5'], lab['VSS']) }
 a_thr = a_vis.dup
 b_thr = b_vis.dup
 puts format('SEED VDD m5 polygons=%d bbox=%s', a_vis['m5'].count, a_vis['m5'].bbox.to_s)
