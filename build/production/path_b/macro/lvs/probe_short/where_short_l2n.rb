@@ -1,13 +1,16 @@
 # where_short_l2n.rb -- read-only independent metal-stack connectivity check with KLayout
-# LayoutToNetlist, using the same source layers and connect pairs as where_short.rb
-# (M1-M5 drawn layers 34/0, 36/0, 42/0, 46/0, 81/0 plus the datatype-4 SRC entries when present,
-# via1-via4, 81/10 VDD/VSS boundary label seeds; the datatype-4 layers are absent from the GDS).
-# It extracts the metal-only netlist and compares the net cluster ids at the VDD and VSS
-# label points instead of walking two regions step by step.
+# LayoutToNetlist, using the same source layers, connect pairs and 81/10 VDD/VSS label lookup
+# as where_short.rb (all from metal_stack.rb; the datatype-4 SRC entries are absent from the
+# GDS).  It extracts the metal-only netlist and compares the net cluster ids at the VDD and
+# VSS label points instead of walking two regions step by step.
 #
 #   klayout -b -r where_short_l2n.rb -rd file=<gds>
 FILE = $file
 abort('usage: -rd file=<gds>') unless FILE
+
+load File.join(File.dirname(__FILE__), 'metal_stack.rb')
+SRC = MetalStack::SRC
+EDGES = MetalStack::EDGES
 
 $stdout.sync = true
 T0 = Time.now
@@ -16,13 +19,6 @@ ly.read(FILE)
 top = ly.cell('grx930_test_chip')
 abort('no top cell') unless top
 puts format('READ %.1f s top=%s bbox=%s dbu=%s', Time.now - T0, top.name, top.bbox.to_s, ly.dbu)
-
-SRC = {
-  'm1' => [[34, 0], [34, 4]], 'm2' => [[36, 0], [36, 4]], 'm3' => [[42, 0], [42, 4]],
-  'm4' => [[46, 0], [46, 4]], 'm5' => [[81, 0], [81, 4]],
-  'v1' => [[35, 0]], 'v2' => [[38, 0]], 'v3' => [[40, 0]], 'v4' => [[41, 0]]
-}
-EDGES = [%w[m1 v1], %w[v1 m2], %w[m2 v2], %w[v2 m3], %w[m3 v3], %w[v3 m4], %w[m4 v4], %w[v4 m5]]
 
 l2n = RBA::LayoutToNetlist.new(RBA::RecursiveShapeIterator.new(ly, top, []))
 layers = {}
@@ -52,19 +48,7 @@ puts format('CONNECT %.1f s', Time.now - T0)
 l2n.extract_netlist
 puts format('EXTRACT %.1f s', Time.now - T0)
 
-lab = {}
-li = ly.find_layer(81, 10)
-if li
-  top.shapes(li).each do |s|
-    next unless s.is_text
-    str = s.text.string
-    next unless %w[VDD VSS].include?(str)
-    pos = s.text.trans.disp
-    lab[str] = pos
-    puts "LABEL #{str} at #{pos.x} #{pos.y}"
-  end
-end
-abort('missing VDD/VSS label') unless lab['VDD'] && lab['VSS']
+lab = MetalStack.labels(ly, top)
 
 def probe_at(l2n, rs, pos, dbu)
   pt = RBA::DPoint.new(pos.x * dbu, pos.y * dbu)

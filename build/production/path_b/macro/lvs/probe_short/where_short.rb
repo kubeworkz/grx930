@@ -4,11 +4,17 @@
 #
 # Reads the macro GDS, flattens the top cell's shapes on the metal and via layers, and grows
 # the set of shapes reachable from the VDD boundary label and from the VSS boundary label one
-# connect step at a time (the metal-layer connect pairs of the LVS deck's general_connections.lvs;
+# connect step at a time (the metal-layer connect pairs of the LVS deck's general_connections.lvs,
+# held in metal_stack.rb with the layer list and the 81/10 label lookup;
 # the res/fusetop masks, contacts, active, poly and wells are not applied).  The first layer on
 # which the two sets intersect holds the joining shape.
 FILE = $file
 abort('usage: -rd file=<gds>') unless FILE
+
+load File.join(File.dirname(__FILE__), 'metal_stack.rb')
+SRC = MetalStack::SRC
+EDGES = MetalStack::EDGES
+ORDER = MetalStack::ORDER
 
 T0 = Time.now
 ly = RBA::Layout.new
@@ -16,15 +22,6 @@ ly.read(FILE)
 top = ly.cell('grx930_test_chip')
 abort('no top cell') unless top
 puts format('READ %.1f s top=%s bbox=%s', Time.now - T0, top.name, top.bbox.to_s)
-
-# metal layer pairs as in rule_decks/general_connections.lvs (5LM); drawn + dummy layers
-SRC = {
-  'm1' => [[34, 0], [34, 4]], 'm2' => [[36, 0], [36, 4]], 'm3' => [[42, 0], [42, 4]],
-  'm4' => [[46, 0], [46, 4]], 'm5' => [[81, 0], [81, 4]],
-  'v1' => [[35, 0]], 'v2' => [[38, 0]], 'v3' => [[40, 0]], 'v4' => [[41, 0]]
-}
-EDGES = [%w[m1 v1], %w[v1 m2], %w[m2 v2], %w[v2 m3], %w[m3 v3], %w[v3 m4], %w[m4 v4], %w[v4 m5]]
-ORDER = %w[m1 v1 m2 v2 m3 v3 m4 v4 m5]
 
 regs = {}
 SRC.each do |name, infos|
@@ -39,21 +36,7 @@ SRC.each do |name, infos|
               regs[name].bbox.to_s)
 end
 
-# boundary labels on 81/10 (top cell's own texts)
-lab = {}
-li = ly.find_layer(81, 10)
-if li
-  top.shapes(li).each do |s|
-    next unless s.is_text
-    t = s.text
-    str = t.string
-    next unless %w[VDD VSS].include?(str)
-    pos = t.trans.disp
-    lab[str] = pos
-    puts "LABEL #{str} at #{pos.x} #{pos.y}"
-  end
-end
-abort('missing VDD/VSS label') unless lab['VDD'] && lab['VSS']
+lab = MetalStack.labels(ly, top)
 
 def seed_at(reg, pt)
   box = RBA::Region.new(RBA::Box.new(pt.x, pt.y, pt.x + 2, pt.y + 2))
