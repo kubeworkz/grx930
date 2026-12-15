@@ -8,8 +8,6 @@ FILE = $file
 abort('usage: -rd file=<gds>') unless FILE
 
 load File.join(File.dirname(__FILE__), 'metal_stack.rb')
-EDGES = MetalStack::EDGES
-ORDER = MetalStack::ORDER
 
 $stdout.sync = true
 T0 = Time.now
@@ -47,34 +45,18 @@ meet = nil
 step = nil
 maxsteps = ($maxsteps || 80).to_i
 maxsteps.times do |i|
-  a_thr = hop(a_vis, a_thr, regs, EDGES)
-  b_thr = hop(b_vis, b_thr, regs, EDGES)
-  ORDER.each do |l|
-    next unless a_vis[l] && b_vis[l]
-    inter = a_vis[l] & b_vis[l]
-    next if inter.is_empty?
-    puts format('MEET step=%d layer=%s polygons=%d', i, l, inter.count)
-    k = 0
-    inter.each do |p|
-      k += 1
-      bb = p.bbox
-      puts format('  MEETPOLY %-2s bbox=(%d,%d;%d,%d)', l, bb.left, bb.bottom, bb.right, bb.top)
-      break if k >= 20
-    end
-    meet = l
-    step = i
-    break
-  end
-  pa = ORDER.map { |l| a_vis[l] ? "#{l}=#{a_vis[l].count}" : nil }.compact.join(' ')
-  pb = ORDER.map { |l| b_vis[l] ? "#{l}=#{b_vis[l].count}" : nil }.compact.join(' ')
-  puts format('  step=%d A[%s] B[%s]', i, pa, pb)
+  a_thr = hop(a_vis, a_thr, regs, MetalStack::EDGES)
+  b_thr = hop(b_vis, b_thr, regs, MetalStack::EDGES)
+  meet = MetalStack.report_meet(a_vis, b_vis, i)
+  step = i if meet
+  MetalStack.step_summary(a_vis, b_vis, i)
   break if meet
   if a_thr.empty? && b_thr.empty?
-    puts format('STOP step=%d no growth', i)
+    MetalStack.stop_line(i)
     break
   end
 end
-puts "RESULT #{meet ? "MEET_LAYER #{meet} step=#{step}" : 'NO_METAL_MEET'} (#{format('%.1f', Time.now - T0)} s)"
+MetalStack.result_line(meet, Time.now - T0, step)
 puts 'DONE'
 $stdout.flush
 exit!(0)

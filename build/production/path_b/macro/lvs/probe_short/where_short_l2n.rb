@@ -9,8 +9,6 @@ FILE = $file
 abort('usage: -rd file=<gds>') unless FILE
 
 load File.join(File.dirname(__FILE__), 'metal_stack.rb')
-SRC = MetalStack::SRC
-EDGES = MetalStack::EDGES
 
 $stdout.sync = true
 T0 = Time.now
@@ -18,7 +16,7 @@ ly, top = MetalStack.read_top(FILE, T0, true)
 
 l2n = RBA::LayoutToNetlist.new(RBA::RecursiveShapeIterator.new(ly, top, []))
 layers = {}
-SRC.each do |name, infos|
+MetalStack::SRC.each do |name, infos|
   infos.each do |ln, dt|
     li = ly.find_layer(ln, dt)
     next if li.nil?
@@ -34,7 +32,7 @@ layers.each_value do |rs|
   rs.combination(2).each { |a, b| l2n.connect(a, b) }
 end
 # metal-via connections
-EDGES.each do |a, b|
+MetalStack::EDGES.each do |a, b|
   layers[a].each do |ra|
     layers[b].each { |rb| l2n.connect(ra, rb) }
   end

@@ -1,6 +1,6 @@
 # metal_stack.rb -- shared metal-stack layer list, via edges, 81/10 label lookup, GDS top-cell
-# read, metal region loading and seed helper for the where_short*.rb probes (read-only, no
-# layout side effects).
+# read, metal region loading, seed helper and meet/step/STOP/RESULT reporting for the
+# where_short*.rb probes (read-only, no layout side effects).
 #
 # Loaded by where_short.rb, where_short_fast.rb and where_short_l2n.rb:
 #   load File.join(File.dirname(__FILE__), 'metal_stack.rb')
@@ -57,6 +57,45 @@ module MetalStack
   def self.seed_at(reg, pt)
     box = RBA::Region.new(RBA::Box.new(pt.x, pt.y, pt.x + 2, pt.y + 2))
     reg.interacting(box)
+  end
+
+  # Scan the walk sets a and b in ORDER for the first layer with a common polygon; print the
+  # MEET line and up to 20 MEETPOLY boxes, and return that layer (nil when no meet).
+  def self.report_meet(a, b, step)
+    ORDER.each do |l|
+      next unless a[l] && b[l]
+      inter = a[l] & b[l]
+      next if inter.is_empty?
+      puts format('MEET step=%d layer=%s polygons=%d', step, l, inter.count)
+      k = 0
+      inter.each do |p|
+        k += 1
+        bb = p.bbox
+        puts format('  MEETPOLY %-2s bbox=(%d,%d;%d,%d)', l, bb.left, bb.bottom, bb.right, bb.top)
+        break if k >= 20
+      end
+      return l
+    end
+    nil
+  end
+
+  # Print the A/B polygon count summary line for one walk step.
+  def self.step_summary(a, b, step)
+    pa = ORDER.map { |l| a[l] ? "#{l}=#{a[l].count}" : nil }.compact.join(' ')
+    pb = ORDER.map { |l| b[l] ? "#{l}=#{b[l].count}" : nil }.compact.join(' ')
+    puts format('  step=%d A[%s] B[%s]', step, pa, pb)
+  end
+
+  # Print the STOP line for a walk step that adds no polygon.
+  def self.stop_line(step)
+    puts format('STOP step=%d no growth', step)
+  end
+
+  # Print the RESULT line: MEET_LAYER <layer> [step=<n>] or NO_METAL_MEET, with the elapsed s.
+  def self.result_line(meet, elapsed, step = nil)
+    msg = meet ? "MEET_LAYER #{meet}" : 'NO_METAL_MEET'
+    msg += " step=#{step}" if meet && step
+    puts "RESULT #{msg} (#{format('%.1f', elapsed)} s)"
   end
 
   # Read the top cell's own 81/10 VDD/VSS texts, print each LABEL line, abort when one is
