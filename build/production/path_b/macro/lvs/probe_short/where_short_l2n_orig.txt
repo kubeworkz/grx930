@@ -1,0 +1,19 @@
+READ 12.1 s top=grx930_test_chip bbox=(0,0;3048000,4238000) dbu=0.001
+  m1 34/0 shapes=3401448
+  m2 36/0 shapes=1585100
+  m3 42/0 shapes=714128
+  m4 46/0 shapes=261508
+  m5 81/0 shapes=110700
+  v1 35/0 shapes=579873
+  v2 38/0 shapes=396661
+  v3 40/0 shapes=452837
+  v4 41/0 shapes=876960
+CONNECT 31.6 s
+EXTRACT 583.5 s
+LABEL VDD at 500 4230640
+LABEL VSS at 500 8800
+NET VDD ["grx930_test_chip:$1", 1]
+NET VSS ["grx930_test_chip:$1", 1]
+RESULT SAME_NET (584.1 s)
+DONE
+rc=0

@@ -1,0 +1,30 @@
+new GDS=build/production/path_b/macro/no_bar/grx930_test_chip_macro_tied_via3.gds top own 46/0 shapes=42532
+raw top-own 46/0 shapes with the old full bar bbox (1372800,1032500;1428500,1033200): 0
+== raw top-own 46/0 shapes intersecting the bridge window (1372000,950000;1429000,1041000)
+  bbox=(1423480,2480;1425080,4233040) w=1600 h=4230560 area=6768896000
+  bbox=(1393480,2480;1395080,4233040) w=1600 h=4230560 area=6768896000
+  bbox=(1408480,0;1410080,4236960) w=1600 h=4236960 area=6779136000
+  bbox=(1378480,0;1380080,4236960) w=1600 h=4236960 area=6779136000
+  bbox=(1377020,1002940;1377300,2233540) w=280 h=1230600 area=344568000
+  bbox=(1401660,963740;1401940,2263220) w=280 h=1299480 area=363854400
+  bbox=(1386540,836060;1386820,1112420) w=280 h=276360 area=77380800
+  bbox=(1420140,1018060;1420420,1078260) w=280 h=60200 area=16856000
+  bbox=(1407260,963180;1407540,975220) w=280 h=12040 area=3371200
+  bbox=(1407820,945820;1408100,966260) w=280 h=20440 area=5723200
+  bbox=(1374220,1032060;1374500,1057540) w=280 h=25480 area=7134400
+  bbox=(1416220,1028700;1416500,1044660) w=280 h=15960 area=4468800
+  bbox=(1372800,1032500;1373500,1039800) w=700 h=7300 area=5110000
+  bbox=(1427800,1032500;1428500,1033600) w=700 h=1100 area=770000
+  count=14
+== merged flattened M4 (46/0): boxes check
+  merged M4 polygons=29935
+  bottom bar box (none added) box_area=38990000 m4_area_in_box=4872000 hit_bbox=(1378480,956500;1425080,957200)
+  left leg box (none added)  box_area=53270000 m4_area_in_box=70000 hit_bbox=(1372800,1032500;1373500,1032600)
+  right leg box (none added) box_area=53270000 m4_area_in_box=70000 hit_bbox=(1427800,1032500;1428500,1032600)
+  left stub                  box_area=5110000 m4_area_in_box=5110000 hit_bbox=(1372800,1032500;1373500,1039800)
+  right stub                 box_area=770000 m4_area_in_box=770000 hit_bbox=(1427800,1032500;1428500,1033600)
+  old bar middle box         box_area=38010000 m4_area_in_box=5656000 hit_bbox=(1374220,1032500;1425080,1033200)
+== M4 XOR against the original macro, outside the old bar middle box
+  original=build/production/path_b/macro/grx930_test_chip_macro_tied_via3.gds original M4 polygons=29924
+  xor area=32354000 xor bbox=(1373500,1032500;1427800,1033200) outside_middle_area=0 outside_middle_bbox=none
+DONE

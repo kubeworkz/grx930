@@ -1,0 +1,92 @@
+read build/production/path_b/macro/no_bar/rebased_tap_stream_out_filled_stitched_no_bar.gds
+top grx930_test_chip cells 56 dbu 0.001
+instances inside=1767358 crossing=101 outside=18
+labels kept=125212 dropped=4
+M5 bottom VSS strap shapes removed=1
+power: VDD M5 straps=540 VSS M5=541 VSS M4=101 VDD top=4230.64 VSS bottom=8.8
+[
+ {
+  "name": "i_clk",
+  "metal": "36/0",
+  "label": "36/10",
+  "x": 2684.2,
+  "y": 0.26,
+  "side": "bottom",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "i_rst_n",
+  "metal": "36/0",
+  "label": "36/10",
+  "x": 2092.28,
+  "y": 4237.74,
+  "side": "top",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "i_uart_rxd",
+  "metal": "34/0",
+  "label": "34/10",
+  "x": 3047.74,
+  "y": 2115.8,
+  "side": "right",
+  "wire_width_um": 0.23
+ },
+ {
+  "name": "i_ext_irq",
+  "metal": "42/0",
+  "label": "42/10",
+  "x": 0.26,
+  "y": 3558.92,
+  "side": "left",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "o_uart_txd",
+  "metal": "46/0",
+  "label": "46/10",
+  "x": 2188.04,
+  "y": 0.26,
+  "side": "bottom",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "o_gpio[0]",
+  "metal": "36/0",
+  "label": "36/10",
+  "x": 1889.56,
+  "y": 0.26,
+  "side": "bottom",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "o_gpio[1]",
+  "metal": "36/0",
+  "label": "36/10",
+  "x": 2707.72,
+  "y": 0.26,
+  "side": "bottom",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "o_gpio[2]",
+  "metal": "46/0",
+  "label": "46/10",
+  "x": 2661.8,
+  "y": 4237.74,
+  "side": "top",
+  "wire_width_um": 0.28
+ },
+ {
+  "name": "o_gpio[3]",
+  "metal": "34/0",
+  "label": "34/10",
+  "x": 3047.74,
+  "y": 1787.64,
+  "side": "right",
+  "wire_width_um": 0.23
+ }
+]
+wrote build/production/path_b/macro/no_bar\grx930_test_chip_macro_tied.gds top bbox (0,0;3048000,4238000)
+wrote CDL; renamed lines: 12
+MACRO BUILD DONE

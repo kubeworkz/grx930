@@ -1,0 +1,21 @@
+READ 9.4 s top=grx930_test_chip bbox=(0,0;3048000,4238000)
+  m1 shapes=2600487  merged=868657   bbox=(18320,660;3048000,4234860)
+  m2 shapes=1391813  merged=415192   bbox=(86780,0;3042180,4238000)
+  m3 shapes=701773   merged=195696   bbox=(0,10160;3045880,4231760)
+  m4 shapes=261508   merged=29924    bbox=(13480,0;3045080,4238000)
+  m5 shapes=110700   merged=1080     bbox=(0,3280;3048000,4236160)
+  v1 shapes=579873   merged=579873   bbox=(86790,4750;3042170,4230770)
+  v2 shapes=396661   merged=396609   bbox=(86790,10830;3042170,4231090)
+  v3 shapes=452837   merged=452825   bbox=(13630,10310;3044930,4231610)
+  v4 shapes=876960   merged=876960   bbox=(13840,3820;3044720,4235620)
+LABEL VDD at 500 4230640
+LABEL VSS at 500 8800
+SEED VDD m5 polygons=1 bbox=(0,4229040;3048000,4232240)
+SEED VSS m5 polygons=1 bbox=(0,7200;3048000,10400)
+  step=0 A[v4=816 m5=1] B[v4=808 m5=1]
+MEET step=1 layer=m4 polygons=1
+  MEETPOLY m4 bbox=(1372800,0;1428500,4236960)
+  step=1 A[m4=101 v4=816 m5=1] B[m4=100 v4=808 m5=1]
+RESULT MEET_LAYER m4 step=1 (100.1 s)
+DONE
+rc=0

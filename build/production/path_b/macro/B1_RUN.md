@@ -565,6 +565,72 @@ outputs are beside the scripts.
   cut of the bar in the full-macro M1-M5 graph was tried and stopped without a result; the cut
   results above are the M4-only cut and the tile M1-M4 cut.
 
+Attempt 17 (macro rebuild with the fix12 M4 bar deleted, no bottom bar): the fix12 bar shape was
+deleted from the fix16 stitched die, nothing was added, the macro was rebuilt, and the metal-stack
+probe was run again.
+
+- Edit: `delete_m4_bar.py` deletes only the raw top-level M4 shape (die coordinates)
+  `(1814800,1474500;1870500,1475200)` = macro `(1372800,1032500;1428500,1033200)` from a copy of
+  `build/lvs_chip/rebased_tap_stream_out_filled_stitched_fix16.gds` (sha256 b253e515...); the two
+  stubs and all four stripes stay, no shape is added. Output
+  `no_bar/rebased_tap_stream_out_filled_stitched_no_bar.gds` (138,076,928 B, sha256 460eb17f...),
+  report `no_bar/bar_delete_report.json`: raw top-level M4 shapes 42,536 -> 42,535, bar_removed
+  `(1814800,1474500;1870500,1475200)`, stubs kept, `added=[]`.
+- Rebuild: `build_tied_macro.py --gds <no_bar die> --out-dir no_bar` writes
+  `no_bar/grx930_test_chip_macro_tied.gds` (138,069,496 B, sha256 e39fc7ab...);
+  `fix_vdd_via.py --gds <no_bar tied> --out <no_bar via3>` writes
+  `no_bar/grx930_test_chip_macro_tied_via3.gds` (138,069,688 B, sha256 1b60b088...). The script
+  defaults and the original macro outputs are unchanged. Log `no_bar/build_tied.log`.
+- `probe_short/check_no_bar.rb` (`lvs/probe_short/check_no_bar.txt`): new GDS top-own 46/0 shapes
+  42,532; raw top-own shapes with the old full bar bbox `(1372800,1032500;1428500,1033200)` count
+  0; the four stripes are full height: VSS `(1378480,0;1380080,4236960)` and
+  `(1408480,0;1410080,4236960)`, VDD `(1393480,2480;1395080,4233040)` and
+  `(1423480,2480;1425080,4233040)`; both stubs are full (`(1372800,1032500;1373500,1039800)`,
+  `(1427800,1032500;1428500,1033600)`). Merged M4 29,935 polygons (original 29,924). The bottom
+  bar box `(1372800,956500;1428500,957200)` holds only 4,872,000 nm^2 of M4: the four stripes
+  4,480,000 plus two 0.28 um routes 392,000; no bar added. The old bar middle box still holds
+  5,656,000 nm^2 (four stripes 4,480,000 plus six 0.28 um routes 1,176,000); the left/right leg
+  boxes hold 70,000 nm^2 each. M4 XOR against the original macro is 32,354,000 nm^2 in bbox
+  `(1373500,1032500;1427800,1033200)`, outside_middle_area = 0: only the bar area changed.
+- Probe `where_short.rb` on the rebuilt GDS was started and stopped after 48 min with no result
+  (container `ws_nobar_112764`, killed, `lvs/probe_short/where_short_no_bar.txt` has only
+  `rc=137`; memory 4.3 GiB of 5.8 GiB, CPU ~100%, no output because stdout is block-buffered).
+  The separated VDD/VSS networks make the full-set expansion far heavier than on the original
+  macro (48.5 s).
+- `probe_short/where_short_fast.rb` (`lvs/probe_short/where_short_fast_orig.txt`,
+  `where_short_no_bar_fast.txt` and `where_short_no_bar_fast400.txt`): same SRC layers, EDGES,
+  81/10 labels, m5 seeds and `interacting` rule as `where_short.rb`, but expands only the newly
+  reached frontier polygons. Sanity on the original macro (`where_short_fast_orig.txt`) gives
+  the same answer as `where_short.rb`: `MEET step=1 layer=m4 polygons=1`, `MEETPOLY m4
+  bbox=(1372800,0;1428500,4236960)`, `RESULT MEET_LAYER m4 step=1 (100.1 s)`, rc=0. On the
+  no-bar macro the default run (cap 80) finds no meet at any step 0..79 and
+  ends `RESULT NO_METAL_MEET (706.0 s)` while A is still growing (step 79: A m1=1899 v1=1922
+  m2=1860 v2=1931 m3=317 v3=194635 m4=110 v4=440640 m5=540; B m1=12 v1=16 m2=17 v2=18 m3=219
+  v3=191805 m4=104 v4=436320 m5=540). A rerun with `-rd maxsteps=400` reaches `STOP step=128 no
+  growth`: neither colour adds a polygon at step 128, so both walks are closed (step 128:
+  A m1=1984 v1=2023 m2=1937 v2=2020 m3=347 v3=194638 m4=111 v4=440640 m5=540; B m1=12 v1=16
+  m2=17 v2=18 m3=219 v3=191805 m4=104 v4=436320 m5=540), and ends `RESULT NO_METAL_MEET
+  (711.0 s)`, rc=0. The two sets are disjoint on every layer (A+B via4 = 876,960 = all via4;
+  m5 = 1080 = all m5), and the closed walk shows that no path joins VDD and VSS in the probed
+  metal stack.
+- `probe_short/where_short_l2n.rb` (`lvs/probe_short/where_short_l2n_no_bar.txt` and
+  `where_short_l2n_orig.txt`): independent KLayout `LayoutToNetlist` connectivity extraction with
+  the same SRC layer list (drawn layers 34/0, 36/0, 42/0, 46/0, 81/0 and vias 35/0, 38/0, 40/0,
+  41/0; the datatype-4 entries in SRC are absent from the GDS) and connect pairs as
+  `where_short.rb`; it extracts the metal-only netlist and compares the net cluster ids at the
+  VDD and VSS label points. The l2n log shape counts for m1/m2/m3 are higher than the
+  `where_short.rb` region counts (m1 3,401,448 vs 2,600,487); m4/m5/via counts match.
+  Sanity on the original macro: VDD and VSS both net `grx930_test_chip:$1` (cluster_id 1),
+  `RESULT SAME_NET (584.1 s)`, matching `where_short.rb`. On the no-bar macro: VDD net
+  `grx930_test_chip:$1` (cluster_id 1), VSS net `grx930_test_chip:$19` (cluster_id 19),
+  `RESULT DIFFERENT_NETS (456.1 s)`.
+- Result: with the fix12 M4 bar shape deleted and no bottom bar added, VDD and VSS are separate
+  nets in the probed metal stack (M1-M5, via1-via4). The closed frontier walk (no growth at step
+  128) and the independent LayoutToNetlist extraction agree. The bar was the only VDD-VSS link
+  in the probed metal stack, in agreement with the M4-only virtual cut and the tile M1-M4 graph.
+  Scope: contacts, active, poly, wells and res/fusetop are not part of this probe; no LVS compare
+  was run on this rebuild.
+
 ### EFUSE check (skip scope): 0 devices
 
 `py -3 check_efuse.py`:

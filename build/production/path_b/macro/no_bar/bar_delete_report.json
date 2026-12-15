@@ -1,0 +1,30 @@
+{
+ "input": "build/lvs_chip/rebased_tap_stream_out_filled_stitched_fix16.gds",
+ "input_sha256": "b253e5150650a7ab70adfcf2aeecb5c135f4740748ca5b075cd097f361480b82",
+ "output": "build/production/path_b/macro/no_bar/rebased_tap_stream_out_filled_stitched_no_bar.gds",
+ "output_sha256": "460eb17f9e072080628f7a3d51ab15d9f877299df9bea40421034ec9bf298fb4",
+ "output_bytes": 138076928,
+ "topcell": "grx930_test_chip",
+ "m4_raw_before": 42536,
+ "m4_raw_after": 42535,
+ "bar_removed": [
+  1814800,
+  1474500,
+  1870500,
+  1475200
+ ],
+ "left_stub_kept": [
+  1814800,
+  1474500,
+  1815500,
+  1481800
+ ],
+ "right_stub_kept": [
+  1869800,
+  1474500,
+  1870500,
+  1475600
+ ],
+ "added": [],
+ "note": "delete only the fix12 M4 bar raw shape; no bottom bar; stripes and stubs stay"
+}

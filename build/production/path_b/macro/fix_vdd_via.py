@@ -20,6 +20,8 @@ Add one via2 cut (0.26 x 0.26 um) at 256.470..256.730, 1910.870..1911.130 um:
 it sits inside the M2 neck (x 256.460..256.740, continuous y 1867.86..1936.74)
 and inside the M3 VDD strap.
 """
+import argparse
+
 import pya
 
 GDS = "build/production/path_b/macro/grx930_test_chip_macro_tied.gds"
@@ -31,14 +33,18 @@ VIA2 = pya.Box(256470, 1910870, 256730, 1911130)
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--gds", default=GDS, help="input tied macro GDS (default: %(default)s)")
+    ap.add_argument("--out", default=OUT, help="output macro GDS (default: %(default)s)")
+    args = ap.parse_args()
     ly = pya.Layout()
-    ly.read(GDS)
+    ly.read(args.gds)
     top = ly.cell(TOP)
     top.shapes(ly.layer(34, 0)).insert(EXT)
     top.shapes(ly.layer(35, 0)).insert(VIA1)
     top.shapes(ly.layer(38, 0)).insert(VIA2)
-    ly.write(OUT)
-    print("wrote", OUT, "ext", EXT, "via1", VIA1, "via2", VIA2, "top bbox", top.bbox())
+    ly.write(args.out)
+    print("wrote", args.out, "ext", EXT, "via1", VIA1, "via2", VIA2, "top bbox", top.bbox())
 
 
 if __name__ == "__main__":
