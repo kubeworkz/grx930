@@ -179,13 +179,17 @@ It is read-only and exits 0 on PASS, 1 on FAIL. Run it on the same saved layout
 from the workspace mount:
 
 ```sh
-docker run --rm --user 0:0 -v C:/Users/kubew/grx930:/work \
+MSYS2_ARG_CONV_EXCL='*' docker run --rm --user 0:0 \
+  -v C:/Users/kubew/grx930:/work \
   --entrypoint klayout ghcr.io/efabless/openlane2:2.3.10 \
   -b -r /work/build/production/path_b/assembly/b2_probe.rb \
   -rd file=/work/build/production/path_b/assembly/<assembly.gds> \
   -rd lef=/work/build/production/path_b/macro/no_bar/grx930_test_chip_macro_tied.lef \
   > build/production/path_b/assembly/b2_probe.txt
 ```
+
+In Git Bash on Windows, keep the `MSYS2_ARG_CONV_EXCL='*'` prefix. It stops
+Git Bash from rewriting the container path `/work/...` to a local Windows path.
 
 KLayout 0.29.4 in `ghcr.io/efabless/openlane2:2.3.10` was used to test the
 probe; record the image digest, exact command, and exit code. If the pinned
