@@ -1,0 +1,11 @@
+CHECK read_top missing top cell        PASS status=1 message="no top cell"
+CHECK labels no VDD/VSS text           PASS status=1 message="missing VDD/VSS label"
+LABEL VDD at 500 8800
+CHECK labels VDD only (no VSS)         PASS status=1 message="missing VDD/VSS label"
+LABEL VSS at 500 4230640
+CHECK labels VSS only (no VDD)         PASS status=1 message="missing VDD/VSS label"
+LABEL VDD at 500 8800
+LABEL VSS at 500 4230640
+CHECK labels both present (control)    PASS VDD=(500,8800) VSS=(500,4230640)
+ALL CHECKS PASS
+DONE
