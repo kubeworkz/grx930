@@ -213,6 +213,11 @@ make check_rom                               # is the checked-in ROM in sync wit
 
 **Per-die cost**: $8.00 (standard) / $7.00 (early bird)
 
+> **The early-bird tier has closed** (30 September 2026, per Deadlines above),
+> so the **$8,000 standard** price is the one that applies and **$8.00 per die**
+> follows from it. The $7,000 line stays as the Run 3 record, not as a live
+> option.
+
 ## Comparison with Full SoC
 
 | Metric | Test Chip (GF180MCU) | Full SoC (SKY130 ChipIgnite) |

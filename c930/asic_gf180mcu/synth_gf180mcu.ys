@@ -46,6 +46,7 @@ read_verilog -sv openlane2_rtl/src/riscv_core_mux3x1.sv
 read_verilog -sv openlane2_rtl/src/riscv_core_mux4x1.sv
 read_verilog -sv openlane2_rtl/src/riscv_core_mux_2to1.sv
 read_verilog -sv openlane2_rtl/src/riscv_core_non_restoring.sv
+read_verilog -sv openlane2_rtl/src/riscv_core_add65_prefix.sv
 read_verilog -sv openlane2_rtl/src/riscv_core_pcsrc.sv
 read_verilog -sv openlane2_rtl/src/riscv_core_pipe.sv
 read_verilog -sv openlane2_rtl/src/riscv_core_rf.sv

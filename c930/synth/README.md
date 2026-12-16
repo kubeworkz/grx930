@@ -4,6 +4,10 @@
 > Xilinx Artix-7 port (Arty A7-100T). Dedicated CARRY4 carry chains on
 > Artix-7 push Fmax from ~30 MHz (ECP5) to **44.6 MHz** (1.51× improvement).
 
+**Status:** FPGA validation is the current build. The first-silicon vehicle is the
+GF180MCU test chip in [`../asic_gf180mcu`](../asic_gf180mcu); SKY130 is the recorded
+September 2026 option, not the path being built.
+
 Zero-hardware FPGA feasibility flow for `c930_soc_top`, using the vendored
 **oss-cad-suite** under `c930/toolchain/` (portable; download the release and
 extract it there).
@@ -665,7 +669,7 @@ just for the accumulators).
 2. **Drop FP16 accumulator** — keep 8×8 for INT8 only (~35K LUTs, fits on 100T)
 3. **4×8 array** (32 PEs) — ~50K LUTs, fits on 100T
 
-#### 8×8 array on Artix-7 200T (xc7a200tfbg484-1)
+#### 8×8 array on Artix-7 200T (the run's part is not recorded in this tree)
 
 | Resource | Used | Available | Util% |
 |----------|------|-----------|-------|
@@ -677,6 +681,15 @@ just for the accumulators).
 **Routed Fmax: 513.8 MHz** (WNS = 8.054 ns, all constraints met).
 The critical path is the clock divider (1.7 ns), not the NPU — the CARRY4
 chains handle the 8×8 FP16 accumulator cascade in ~1.5 ns.
+
+**Caveat — this is not a routed design frequency.** The run behind those numbers
+declared only `sys_clk` (100 MHz) and no generated clock on the CLK_DIV output, so
+Vivado timed **2 endpoints** — the divider flops — and reported "all constraints met"
+over those two. 513.8 MHz is 1000/(10 − 8.054): that divider slack restated as a
+frequency, with the NPU not on the timed path at all. `c930/synth_xilinx/xc7a200t_clock.xdc`
+records the diagnosis, and `c930/build/vivado_fbg484_backup/post_impl_timing.rpt`
+shows the same shape. For a constrained measurement of the same logic, see the -100T
+and out-of-context runs elsewhere in this document.
 
 **Throughput at 513.8 MHz:** 64 PEs × 513.8M MAC/s = **65.8 TOPS (INT8)**
 

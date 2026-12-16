@@ -35,6 +35,7 @@
     "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_mux4x1.sv",
     "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_mux_2to1.sv",
     "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_non_restoring.sv",
+    "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_add65_prefix.sv",
     "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_pcsrc.sv",
     "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_pipe.sv",
     "dir::../asic_gf180mcu/openlane2_rtl/src/riscv_core_rf.sv",

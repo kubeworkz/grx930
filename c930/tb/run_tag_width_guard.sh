@@ -20,7 +20,7 @@ mkdir -p "$OUT"
 srcs="riscv_core_icache_top.sv riscv_core_icache_controller.sv riscv_core_icache_memory.sv \
       riscv_core_dcache_top.sv riscv_core_dcache_controller.sv riscv_core_dcache_memory.sv \
       riscv_core_amo_alu.sv riscv_core_mux3x1.sv riscv_core_mux2x1.sv riscv_core_mux4x1.sv \
-      riscv_core_mux_2to1.sv riscv_core_alu.sv riscv_core_64bit_adder.sv"
+      riscv_core_mux_2to1.sv riscv_core_alu.sv riscv_core_add65_prefix.sv riscv_core_64bit_adder.sv"
 list=""
 for f in $srcs; do
   [ -f "$RTL/$f" ] || { echo "MISSING_RTL $RTL/$f"; exit 1; }

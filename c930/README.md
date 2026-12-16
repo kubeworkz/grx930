@@ -7,6 +7,10 @@ weight-stationary systolic-array GEMM accelerator that plugs into the
 See [`doc/c930_architecture.md`](doc/c930_architecture.md) for the full SoC
 blueprint and the dataflow proof.
 
+**Silicon path:** the first-silicon vehicle is the GF180MCU test chip in
+[`asic_gf180mcu`](asic_gf180mcu); SKY130 is the recorded September 2026 option,
+not the path being built.
+
 ## Contents
 
 | Path                          | Description                                        |

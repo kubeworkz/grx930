@@ -236,6 +236,23 @@ module c930_l2
   logic [7:0]             wr_entry;
   logic                   aw_ok;         // AW accepted by the DDR side
 
+  // One-beat write-data skid buffer.  W beats are captured here instead of
+  // being forwarded straight through.  A direct forward made this block read
+  // s_wvalid (driven by the crossbar's write-data demux) and drive s_wready
+  // (back into that same demux) in the same always_comb, while the demux drove
+  // s_wvalid from w_shared_wvalid and the arbiter drove w_shared_wvalid from
+  // the winning master's wvalid -- whose wready comes back from this s_wready.
+  // That closed a zero-delay cycle, and Icarus has no UNOPTFLAT check: it
+  // re-scheduled both blocks forever and simulated time stopped dead right
+  // after the first DDR stack write.  Driving m_wvalid and s_wready from
+  // registers only -- the same rule the read channel's state-only s_arready
+  // follows -- leaves no cycle.  Costs one beat of latency per burst; a load
+  // in the cycle the buffered beat drains still streams one beat per clock.
+  logic                   wbuf_valid;
+  logic [DATA_WIDTH-1:0]  wbuf_data;
+  logic [DATA_WIDTH/8-1:0] wbuf_strb;
+  logic                   wbuf_last;
+
   // Multi-line invalidate walk.  A single write burst can span many 32-byte
   // lines, and EVERY line it overwrites must have its L1 sharers invalidated
   // (and the L2 copy dropped).  Clearing only the line containing awaddr
@@ -969,12 +986,15 @@ module c930_l2
         end
 
         WR_FWD: begin
-          // Present AW until accepted; forward W beats; leave on the last
-          // W beat once the AW has been accepted.  AW and W handshakes
-          // complete on different cycles in general, so requiring both in
-          // one cycle would deadlock.
+          // Present AW until accepted; drain the skid buffer into the DDR;
+          // leave once the last W beat has been accepted downstream AND the
+          // AW has been accepted.  AW and W handshakes complete on different
+          // cycles in general, so requiring both in one cycle would deadlock.
+          // The burst ends on the beat leaving the buffer (m_*), not on the
+          // one being captured from the crossbar (s_*): a captured last beat
+          // still has to reach the DDR before B can arrive.
           if (m_awvalid && m_awready) aw_ok <= 1'b1;
-          if (aw_ok && s_wvalid && s_wready && s_wlast)
+          if (aw_ok && m_wvalid && m_wready && m_wlast)
             wr_state <= WR_B;
         end
 
@@ -987,6 +1007,30 @@ module c930_l2
 
         default: wr_state <= WR_IDLE;
       endcase
+    end
+  end
+
+  // Write-data skid buffer: load when the crossbar's demux offers a beat,
+  // drain when the DDR takes the buffered one.  Both edges are clocked, so
+  // neither side of the W handshake depends combinationally on the other.
+  // The FSM only leaves WR_FWD after the buffer has drained, so the clear on
+  // leaving WR_FWD never drops a live beat.
+  always_ff @(posedge i_clk or negedge i_rst_n) begin
+    if (!i_rst_n) begin
+      wbuf_valid <= 1'b0;
+      wbuf_data  <= '0;
+      wbuf_strb  <= '0;
+      wbuf_last  <= 1'b0;
+    end else if (wr_state != WR_FWD) begin
+      wbuf_valid <= 1'b0;
+    end else begin
+      if (wbuf_valid && m_wready) wbuf_valid <= 1'b0;
+      if (s_wvalid && s_wready) begin
+        wbuf_valid <= 1'b1;
+        wbuf_data  <= s_wdata;
+        wbuf_strb  <= s_wstrb;
+        wbuf_last  <= s_wlast;
+      end
     end
   end
 
@@ -1004,9 +1048,16 @@ module c930_l2
     m_awsize  = 3'b011;
     m_awburst = 2'b01;
     m_awvalid = 1'b0;
-    m_wdata   = s_wdata;
-    m_wstrb   = s_wstrb;
-    m_wlast   = s_wlast;
+    // No forwarded data in the defaults: m_wdata/m_wstrb/m_wlast are don't-care
+    // while m_wvalid is low, and reading s_wdata/s_wstrb/s_wlast here made this
+    // block sensitive to the crossbar's write-data demux while it also drives
+    // s_wready -- a zero-delay cycle.  Icarus triggers `always @` on writes, not
+    // only on value changes, so the two blocks re-scheduled each other forever
+    // and simulated time stopped at the first store.  WR_FWD presents the beat
+    // from the skid buffer (registered), so nothing here needs the wire data.
+    m_wdata   = '0;
+    m_wstrb   = '0;
+    m_wlast   = 1'b0;
     m_wvalid  = 1'b0;
     m_bready  = 1'b0;
 
@@ -1015,8 +1066,16 @@ module c930_l2
       WR_IDLE: s_awready = !wr_log_full;
       WR_FWD: begin
         m_awvalid = 1'b1;
-        m_wvalid  = s_wvalid;
-        s_wready  = m_wready;
+        // Data comes from the skid buffer, never straight from s_wvalid -- see
+        // the wbuf declarations for the zero-delay cycle that direct forward
+        // closed through the crossbar's write-data demux.
+        m_wvalid  = wbuf_valid;
+        m_wdata   = wbuf_data;
+        m_wstrb   = wbuf_strb;
+        m_wlast   = wbuf_last;
+        // Accept a beat whenever the buffer is free, or when the beat already
+        // in it leaves this cycle.  Registered state only: not s_wvalid.
+        s_wready  = !wbuf_valid || m_wready;
       end
       WR_B: begin
         s_bvalid = 1'b1;

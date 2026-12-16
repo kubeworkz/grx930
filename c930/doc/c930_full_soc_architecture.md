@@ -17,9 +17,9 @@
 | `c930_soc_top` | `c930/rtl/` | Integrates CPU + NPU + DDR stub + MMIO bridge. 64 KB BRAM DDR, flat memory map |
 | `c930_mmio_bridge` | `c930/rtl/` | CPU uncached MMIO ↔ AXI4-Lite (32-bit CSR access, 2–3 cycle latency) |
 | `c930_ddr` | `c930/rtl/` | Behavioral DDR stub: byte-array, dual-port (CPU cache + AXI4 slave), 64 KB |
-| `c930_ddr3l` | `c930/rtl/` | DDR3L MIG wrapper for Arty A7-100T (256 MB), cache-line + AXI4 slave ports |
+| `c930_ddr3l` | `c930/rtl/` | DDR3 MIG wrapper for the Nexys Video (512 MB), cache-line + AXI4 slave ports |
 | Boot firmware | `c930/sw/` | `npu_boot.c` (tiny GEMM kick-off), `npu_test.c` (shape sweep), `npu_tile.c` (tiling demo) |
-| XDC constraints | `c930/synth_xilinx/` | Arty A7-100T pin map, clock tree, DDR3L MIG constraints |
+| XDC constraints | `c930/synth_xilinx/` | `xc7a200tsbg484-1` pin map (`xc7a200t_nexys_video.xdc`), clock tree, DDR3 MIG constraints |
 | Verilator models | `c930/sim/` | `c930_soc_verilator.sv`, `c930_npu_dpi.sv` (DPI wrapper for grxcp integration) |
 
 ### 1.2 Existing interfaces
@@ -58,7 +58,7 @@ NPU (c930_npu_top)
 
 | Platform | Part | Use case | NPU config |
 |----------|------|----------|------------|
-| **FPGA prototype** | Artix-7 200T (XC7A200TFBG484-1) | Development, grxcp integration, software bring-up | 8×8 INT8/FP16, 64 KB DDR stub |
+| **FPGA prototype** | Nexys Video (xc7a200tsbg484-1) | Development, grxcp integration, software bring-up | 8×8 INT8/FP16, 64 KB DDR stub |
 | **ASIC (future)** | TBD (28nm or below) | Production server chip | 8×8 or 16×16, real DDR4/HBM, multiple NPU instances |
 
 ### 2.2 Full SoC block diagram
@@ -93,7 +93,7 @@ NPU (c930_npu_top)
 │  │  NPU         │  │  DDR Memory    │  │  Peripherals                │    │
 │  │  c930_npu_top│  │  Controller    │  │                              │    │
 │  │  8×8 INT8/   │  │                │  │  ┌────────────────────────┐  │    │
-│  │  FP16/BF16   │  │  Real DDR3L    │  │  │  UART (115200 8N1)    │  │    │
+│  │  FP16/BF16   │  │  Real DDR3     │  │  │  UART (115200 8N1)    │  │    │
 │  │              │  │  or 64KB stub  │  │  │  (printf / debug)      │  │    │
 │  │  AXI4 master │  │                │  │  └────────────────────────┘  │    │
 │  │  (DMA A/B/C) │  │  AXI4 slave    │  │                              │    │
@@ -179,10 +179,10 @@ For FPGA, initialize with `$readmemh("boot.hex")` from `c930_sw/`.
 | Option | Capacity | Latency | FPGA cost | Notes |
 |--------|----------|---------|-----------|-------|
 | **BRAM stub** (current `c930_ddr`) | 64 KB | 1 cycle | ~0 LUTs | Testbench only; no arbitration |
-| **MIG 7 Series** (Arty A7) | 256 MB DDR3L | ~10–15 cycles | ~3K LUTs + MIG hard IP | `c930_ddr3l.sv` already has MIG wrapper |
+| **MIG 7 Series** (Nexys Video) | 512 MB DDR3 | ~10–15 cycles | ~3K LUTs + MIG hard IP | `c930_ddr3l.sv` already has MIG wrapper |
 | **AXI DDR4 controller** (ASIC) | GB+ DDR4/HBM | ~50–100 cycles | External PHY | For production chip |
 
-**For the FPGA prototype:** Use the existing `c930_ddr3l.sv` MIG wrapper. The DDR3L controller exposes the same cache-line + AXI4 slave ports as the stub, so the SoC top-level needs only a compile-time switch:
+**For the FPGA prototype:** Use the existing `c930_ddr3l.sv` MIG wrapper. The DDR3 controller exposes the same cache-line + AXI4 slave ports as the stub, so the SoC top-level needs only a compile-time switch:
 
 ```systemverilog
 generate
@@ -226,9 +226,10 @@ BRAM is not a constraint. The NPU's systolic PEs use no BRAM at all (weights are
 | STATUS | 0x08 | Bit 0: TX full, Bit 1: RX empty, Bit 2: TX done |
 | CTRL | 0x0C | Baud divisor (default: 100 MHz / 115200 ≈ 868) |
 
-**Pin mapping:** Arty A7 has FTDI FT2232H channel B directly connected:
-- `D4` = `uart_rxd` (FPGA input ← FTDI TXD)
-- `C4` = `uart_txd` (FPGA output → FTDI RXD)
+**Pin mapping:** the Nexys Video's on-board USB-UART bridge is directly
+connected (no flow control):
+- `V18` = `uart_rxd` (FPGA input ← bridge TXD)
+- `AA19` = `uart_txd` (FPGA output → bridge RXD)
 
 **Firmware API:**
 ```c
@@ -260,7 +261,7 @@ void uart_puts(const char *s) { while (*s) uart_putc(*s++); }
 
 ### 5.3 GPIO controller
 
-**Requirement:** Directly control LEDs, read buttons/switches on the Arty board.
+**Requirement:** Directly control LEDs, read buttons/switches on the Nexys Video.
 
 **Implementation:** 8-bit output (LEDs), 4-bit input (buttons), 4-bit input (switches).
 
@@ -271,10 +272,13 @@ void uart_puts(const char *s) { while (*s) uart_putc(*s++); }
 | SW_IN | 0x08 | Read switch state (bits [3:0]) |
 | LED_DIR | 0x0C | Direction register (1=output, 0=input, for future use) |
 
-**Pin mapping (Arty A7):**
-- LEDs: `H17`, `K15`, `J13`, `N14` (LD0–LD3)
-- Buttons: `D18`, `E18`, `G17`, `M17` (btn[0]–btn[3])
-- Switches: `J15`, `L16`, `M13`, `R15` (sw[0]–sw[3])
+**Pin mapping (Nexys Video, `xc7a200t_nexys_video.xdc`):**
+- LEDs: `T14`, `T15`, `T16`, `U16`, `V15`, `W16`, `W15`, `Y13` (LED0–LED7;
+  LED0–LED3 and LED4–LED7 are the NPU/NPU1 status outputs in the current XDC)
+- Buttons: only the CPU reset (`G4`) is constrained; take the user buttons
+  from Digilent's `Nexys-Video-Master.xdc` when the GPIO controller is added
+- Switches: `E22`, `F21`, `G21`, `G22` (sw[0]–sw[3], LVCMOS12; sw[4]–sw[7] are
+  `H17`, `J16`, `K13`, `M17`)
 
 ### 5.4 Interrupt controller (APLIC)
 
@@ -321,12 +325,13 @@ void handle_irq(void) {
 
 | Domain | Frequency | Source | Consumers |
 |--------|-----------|--------|-----------|
-| `sys_clk` | 100 MHz | Board oscillator (E3) | PLL input |
+| `sys_clk` | 100 MHz | Board oscillator (R4) | PLL input |
 | `core_clk` | 50–100 MHz | PLL / CLK_DIV | CPU, NPU, all peripherals |
-| `ddr_clk` | 200 MHz | MIG PLL | DDR controller PHY |
+| `ddr_clk` | 400 MHz | MIG PLL | DDR controller memory clock (tCK 2500 ps) |
+| `ui_clk` | 100 MHz | MIG PLL (400 MHz / 4) | DDR wrapper / AXI4 fabric |
 | `uart_clk` | 100 MHz | `core_clk` (shared) | UART baud generator |
 
-**FPGA:** Use `CLK_DIV=2` as today (100 MHz → 50 MHz for core). MIG provides its own `ui_clk` (200 MHz / 4 = 50 MHz for DDR3L).
+**FPGA:** Use `CLK_DIV=2` as today (100 MHz → 50 MHz for core). MIG provides its own `ui_clk` (400 MHz memory clock / 4 = 100 MHz for DDR3).
 
 **ASIC:** PLL generates `core_clk` from external reference. Multiple power domains for future voltage/frequency scaling.
 
@@ -384,9 +389,13 @@ DDR (0x0000_1000 – 0x0000_FFFF):
 
 ## 8. FPGA Prototype Build Plan
 
-### 8.1 Target: Arty A7-100T (XC7A200TFBG484-1)
+### 8.1 Target: Nexys Video (xc7a200tsbg484-1)
 
-**What exists:** Full Vivado flow (`c930/synth_xilinx/`), timing-clean at 100 MHz (WNS +8 ns), 53.5% LUTs.
+**What exists:** Full Vivado flow (`c930/synth_xilinx/`) synthesised and routed
+on this part (2026-12-03 run): 120,013 Slice LUTs of 134,600 (89.16%), 59,852
+FFs, 55 Block RAM tiles, 244 DSPs, and 32,992 of 33,650 slices (98.04%).
+`core_clk` does not close 50 MHz: WNS -5.495 ns, 39.2 MHz, 1,843 failing
+endpoints. No bitstream has been written for this part.
 
 **What to add:**
 
@@ -399,10 +408,12 @@ DDR (0x0000_1000 – 0x0000_FFFF):
 | APLIC (interrupt ctrl) | ~300 | 0 | 3-source priority encoder |
 | Boot ROM (1 KB) | ~100 | 0.5 | $readmemh init |
 | **Total additions** | **~3,100** | **0.5** | |
-| **Current design** | **~72,000** | **8** | |
-| **New total** | **~75,100** | **8.5** | **56% of 134K LUTs** |
+| **Current design (2026-12-03)** | **120,013** | **55** | **89.16% of the 134,600 LUTs** |
+| **New total** | **~123,113** | **55.5** | **91.4% of 134,600 LUTs** |
 
-The 200T has headroom. The full SoC fits.
+The additions still fit by LUT count — ~11,500 LUTs, 8.5%, left — but only 658
+of 33,650 slices are free, so the congestion of the 98.04% build gets worse,
+and `core_clk` has to close 50 MHz before any of this is a working design.
 
 ### 8.2 Vivado project additions
 
@@ -410,8 +421,8 @@ The 200T has headroom. The full SoC fits.
 c930/synth_xilinx/
   create_project.tcl          (existing — extend with new sources)
   run_synth.tcl               (existing — unchanged)
-  run_impl.sh                 (existing — unchanged)
-  arty_a7_100t.xdc            (existing — add UART/timer/GPIO pins)
+  run_impl_native.sh          (existing — unchanged; run_impl_wsl.sh for /mnt/c)
+  xc7a200t_nexys_video.xdc    (existing — add UART/timer/GPIO pins)
   ip/
     axi_crossbar_0/            (new — AXI4 interconnect)
     blk_mem_gen_0/             (new — Boot ROM, $readmemh init)
@@ -427,11 +438,11 @@ vivado -mode batch -source create_project.tcl
 # 2. Synthesize
 vivado -mode batch -source run_synth.tcl
 
-# 3. Implement + bitstream
-bash run_impl.sh
+# 3. Implement + bitstream (run_impl_wsl.sh is the /mnt/c variant)
+bash run_impl_native.sh
 
-# 4. Program FPGA
-openFPGALoader -b arty_a7_100t build/vivado/c930_soc_top.bit
+# 4. Program FPGA — set $LOADER_BOARD to this board's openFPGALoader profile
+openFPGALoader -b "$LOADER_BOARD" build/vivado/c930_soc_top.bit
 ```
 
 ---
@@ -442,7 +453,7 @@ openFPGALoader -b arty_a7_100t build/vivado/c930_soc_top.bit
 
 | Aspect | FPGA (current) | ASIC (future) |
 |--------|----------------|---------------|
-| DDR | MIG hard IP (256 MB) | DDR4/HBM PHY (GB+) |
+| DDR | MIG hard IP (512 MB) | DDR4/HBM PHY (GB+) |
 | Clock | 100 MHz oscillator | PLL + clock tree synthesis |
 | Reset | Button + synchronizer | POR + brown-out + scan |
 | BRAM | Block RAM (limited) | SRAM macros (unlimited) |
@@ -492,11 +503,11 @@ Each NPU gets its own CSR base address (`0x4000_0000 + i * 0x1000`) and independ
 - [ ] Write minimal APLIC (`c930_aplic.sv`) — 3-source priority encoder
 - [ ] Write Boot ROM init (`c930_bootrom.sv`) — $readmemh from hex file
 - [ ] Extend `c930_soc_top.sv` to integrate all peripherals
-- [ ] Extend `arty_a7_100t.xdc` with UART/timer/GPIO pin constraints
+- [ ] Extend `xc7a200t_nexys_video.xdc` with UART/timer/GPIO pin constraints
 - [ ] Extend Vivado project (`create_project.tcl`) with new sources
 - [ ] Verify full SoC in Icarus testbench (`tb_c930_soc_full.sv`)
 - [ ] Verify in Verilator (`c930_soc_verilator.sv`)
-- [ ] Run Vivado synthesis + implementation on Arty A7-100T
+- [ ] Run Vivado synthesis + implementation on the Nexys Video (xc7a200tsbg484-1)
 - [ ] Program FPGA, verify UART output, NPU GEMM, LED behavior
 
 ### 10.2 For grxcp integration (Phase 2)
@@ -524,7 +535,7 @@ Each NPU gets its own CSR base address (`0x4000_0000 + i * 0x1000`) and independ
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | AXI crossbar adds latency to NPU DMA | Reduced GEMM throughput | Use registered crossbar, measure DMA_CT before/after |
-| DDR3L MIG PHY limits Fmax below 50 MHz | CPU/NPU run slower | MIG ui_clk is independent; core clock unaffected |
+| DDR3 MIG PHY limits Fmax below 50 MHz | CPU/NPU run slower | MIG ui_clk is independent; core clock unaffected |
 | UART FIFO too small for printf burst | Dropped characters | 64B TX FIFO sufficient for short debug strings |
 | APLIC priority inversion | Missed NPU completion interrupt | Use claim/register pattern, test with concurrent timer + NPU |
 | Multi-NPU contention for DDR bandwidth | Scalability bottleneck | Add QoS per-NPU, or use HBM with multiple channels |
@@ -539,7 +550,7 @@ TODAY                              PLAN
 ─────                              ────
 CPU + NPU + DDR stub               Full SoC with bus fabric
 Hardwired, no arbitration          AXI4 crossbar (3×4)
-64 KB BRAM "DDR"                   Real DDR3L (256 MB) or DDR4/HBM
+64 KB BRAM "DDR"                   Real DDR3 (512 MB) or DDR4/HBM
 No serial output                   UART (115200, printf debug)
 No interrupts                      APLIC (3-source, priority)
 No timer                           mtime/mtimecmp (RISC-V spec)

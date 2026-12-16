@@ -81,6 +81,7 @@ read_verilog -sv ../rv64imac/RTL/riscv_core_mul_div_ctrl.sv
 read_verilog -sv ../rv64imac/RTL/riscv_core_mul_in.sv
 read_verilog -sv ../rv64imac/RTL/riscv_core_mul_out.sv
 read_verilog -sv ../rv64imac/RTL/riscv_core_non_restoring.sv
+read_verilog -sv ../rv64imac/RTL/riscv_core_add65_prefix.sv
 read_verilog -sv ../rv64imac/RTL/riscv_core_pcsrc.sv
 read_verilog -sv ../rv64imac/RTL/riscv_core_pipe.sv
 read_verilog -sv ../rv64imac/RTL/riscv_core_rf.sv

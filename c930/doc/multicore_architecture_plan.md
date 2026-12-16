@@ -2,23 +2,25 @@
 
 ## Executive Summary
 
-The C930 SoC now has **two RV64IMAC cores, two 8×8 systolic NPUs**, a
-4-master AXI crossbar, and a dual-core MMIO arbiter.  The dual-core
-groundwork is complete and verified end-to-end: CPU1 boots from the boot
-ROM, parks in a `CORE1_RELEASE` poll loop, and both cores can program the
-NPUs and exchange mailboxes through the shared crossbar (Test 9 in
-`tb_c930_soc_full.sv`).  This document records that work and the roadmap
-for the ambitious **Phase 3: 4-core + 2-NPU**.
+The C930 SoC now has **four RV64IMAC cores, two 8×8 systolic NPUs**, a
+4-master AXI crossbar, and a four-core MMIO arbiter.  The dual-core
+groundwork was the first milestone and is verified end-to-end: CPU1 boots
+from the boot ROM, parks in a `CORE1_RELEASE` poll loop, and both cores
+program the NPUs and exchange mailboxes through the shared crossbar (Test 9
+in `tb_c930_soc_full.sv`); CPU2/CPU3 reuse the same boot/poll handshake in
+the routed 120,013-LUT build.  This document records that work and the
+roadmap for the ambitious **Phase 3: 4-core + 2-NPU**, whose remaining
+scope is the coherence stack.
 
 **Phase 3 scope (agreed):**
 
-- 4 cores (CPU0-3), 2 NPUs (already done), MESI directory-based cache
-  coherence, 64 KB shared L2, RISC-V AIA APLIC for interrupt routing,
-  and DDR command reordering for mixed CPU/NPU traffic.
+- 4 cores (CPU0-3, already routed), 2 NPUs (already done), MESI
+  directory-based cache coherence, 64 KB shared L2, RISC-V AIA APLIC for
+  interrupt routing, and DDR command reordering for mixed CPU/NPU traffic.
 
-**Estimated effort: ~6-8 weeks.**  The dual-core and 2-NPU halves are
-banked; the coherence stack (MESI directory + shared L2) is the bulk of
-what remains and is architectural, not incremental.
+**Estimated effort: ~6-8 weeks.**  Four cores and 2 NPUs are banked; the
+coherence stack (MESI directory + shared L2) is the bulk of what remains
+and is architectural, not incremental.
 
 ---
 
@@ -30,24 +32,34 @@ what remains and is architectural, not incremental.
 |-----------|------|-------|---------|
 | RV64IMAC core | 5-stage in-order CPU | 1 | Control flow, DMA setup, MMIO |
 | 8×8 systolic array | Fixed-function GEMM | 1 | 64 MACs/cycle |
-| MIG DDR3L controller | Memory interface | 1 | 256 MB DDR3L |
+| MIG DDR3 controller | Memory interface | 1 | 512 MB DDR3 (Nexys Video) |
 | MMIO bridge | Interconnect | 1 | CPU ↔ NPU CSR |
 | Command queue | FIFO | 1 | 4-deep GEMM queue |
 
-### 1.2 Resource Budget (Artix-7-100T)
+### 1.2 Resource Budget (measured on `xc7a200tsbg484-1`)
+
+Post-implementation utilization for the routed SoC (README: 4 cores + 2 NPUs;
+the single-core component list in §1.1 is the earlier configuration, so its
+~50,000-LUT estimate does not describe this build):
 
 | Resource | Used | Available | Utilization |
 |----------|------|-----------|-------------|
-| LUTs | ~50,000 | 63,400 | ~79% |
-| FFs | ~25,000 | 126,800 | ~20% |
-| DSPs | ~150 | 240 | ~63% |
-| BRAMs | ~24 | 135 | ~18% |
+| LUTs | 120,013 | 134,600 | **89.2%** |
+| FFs | 59,852 | 269,200 | 22.2% |
+| DSPs | 244 | 740 | **33.0%** |
+| BRAMs | 55 | 365 | 15.1% |
+
+Only **14,587 LUTs (10.8%)** remain on the device.  (Vivado's own report gives
+89.16% of its 134,600 available slice LUTs and 22.23% of 269,200 FFs; the
+percentages above use the datasheet capacity in §2.2.  The earlier FBG484
+build's (`xc7a200tfbg484-1`) 125,735 LUTs were 93.97% of 133,800 and 25.04%
+of 267,600 FFs.)
 
 ### 1.3 Memory Map
 
 ```
-0x0000_0000 .. 0x0000_FFFF : DDR3L (64 KB used by firmware)
-0x0001_0000 .. 0x0FFF_FFFF : DDR3L (remainder)
+0x0000_0000 .. 0x0000_FFFF : DDR3 (64 KB used by firmware)
+0x0001_0000 .. 0x1FFF_FFFF : DDR3 (remainder of 512 MB)
 0x4000_0000 .. 0x4000_003F : NPU MMIO CSR (command queue)
 ```
 
@@ -61,7 +73,8 @@ cores read `HART_ID` (`0x4000_0FF0`) to branch on identity.  Verified by
 Test 9 (dual-core HART_ID + RELEASE handshake, per-core GEMM
 verification) in the full-SoC suite.
 
-Resource budget (analysis from the original design):
+Resource budget for the second core (the original per-core analysis; the
+measured totals are re-based in §2.1):
 
 ### 2.1 Resource Budget
 
@@ -75,48 +88,54 @@ Adding a second RV64IMAC core:
 | Bus arbiter | ~500 | ~200 | 0 |
 | **Total added** | **~20,000** | **~9,200** | **8** |
 
-**Projected utilization on Artix-7-100T:**
+**Measured utilization on `xc7a200tsbg484-1`** (post-implementation report,
+replacing the earlier ~70,000-LUT / ~52% projection):
 
 | Resource | Used | Available | Utilization |
 |----------|------|-----------|-------------|
-| LUTs | ~70,000 | 63,400 | **110%** ❌ |
-| FFs | ~34,000 | 126,800 | 27% ✅ |
-| DSPs | ~150 | 240 | 63% ✅ |
-| BRAMs | ~32 | 135 | 24% ✅ |
+| LUTs | 120,013 | 134,600 | **89.2%** |
+| FFs | 59,852 | 269,200 | 22.2% |
+| DSPs | 244 | 740 | **33.0%** |
+| BRAMs | 55 | 365 | 15.1% |
 
-**Does not fit on Arty A7-100T.** Needs Artix-7-200T (215K LUTs) or larger.
+**Does not fit on Arty A7-100T** (120,013 / 63,400 = **189%**) and needs the
+Artix-7 `XC7A200T` (134.6K LUTs) or larger.  Even there only **14,587 LUTs
+(10.8%)** remain — not enough for the Phase 3 coherence blocks (64 KB L2 +
+MESI directory, plus APLIC and DDR reorder).
 
 ### 2.2 FPGA Options
 
 | Board | Part | LUTs | FFs | DSPs | BRAMs | Cost |
 |-------|------|------|-----|------|-------|------|
 | **Arty A7-100T** | XC7A100T | 63K | 127K | 240 | 135 | $130 |
-| **Arty A7-200T** | XC7A200T | 215K | 430K | 740 | 365 | $180 |
-| **Nexys Video** | XC7A200T | 215K | 430K | 740 | 365 | $250 |
+| **Nexys Video** | XC7A200T | 134.6K | 269.2K | 740 | 365 | $250 |
 | **Genesys ZU** | ZU3EG | 154K+ARM | — | — | — | $350 |
 
-**Recommendation:** Arty A7-200T ($180) — same board family, same pinout,
-2.5× the LUTs, fits 2 cores + 8×8 NPU at ~35% utilization.
+**Recommendation:** Nexys Video ($250) — a different board, but the same
+`XC7A200T` device, with ~2.1× the Arty A7-100T's LUTs (134,600 vs 63,400);
+the routed SoC is **120,013 LUTs = 89.2%** of that capacity (§2.1), not the
+~52% claimed by the old projection.  It fits, but only **14,587 LUTs (10.8%)**
+remain there, so the Phase 3 coherence blocks do not.
 
 ### 2.3 Bus Architecture
 
-Two cores need shared access to DDR3L. Options:
+Two cores need shared access to DDR3. Options:
 
 **Option A: Shared bus with round-robin arbiter (simplest)**
 ```
 Core 0 ─┐
-         ├─ Bus Arbiter ─ MIG DDR3L
+         ├─ Bus Arbiter ─ MIG DDR3
 Core 1 ─┘
 NPU DMA ─┘
 ```
-- Single DDR3L port, round-robin arbitration
+- Single DDR3 port, round-robin arbitration
 - Lowest latency for single-core, serialized for dual-core
 - ~500 LUTs overhead
 - **No coherence needed** if both cores share the same cache (single-bank)
 
-**Option B: Separate DDR3L ports (highest bandwidth)**
+**Option B: Separate DDR3 ports (highest bandwidth)**
 - MIG with multiple AXI slave ports
-- Each core gets its own DDR3L port
+- Each core gets its own DDR3 port
 - Needs coherence protocol between cores
 - Higher resource cost (MIG IP duplication)
 
@@ -127,14 +146,14 @@ NPU DMA ─┘
 - Moderate complexity
 
 **Recommendation:** Option A for v1. Shared bus, round-robin, single cache.
-The NPU already dominates DDR3L bandwidth; adding a second core doesn't
+The NPU already dominates DDR3 bandwidth; adding a second core doesn't
 increase NPU throughput. A second core helps with control flow parallelism
 (scheduling NPU commands, processing I/O), not compute.
 
 ### 2.4 Cache Coherence
 
 For v1 (shared bus, single cache model):
-- Both cores share the same physical DDR3L
+- Both cores share the same physical DDR3
 - No private caches — both read/write through the shared bus
 - No coherence protocol needed
 - Simplest implementation: two cores share one icache and one dcache
@@ -203,13 +222,14 @@ backend's tiling logic should batch small GEMMs into larger ones.
 
 ### 3.3 Dual-Core NPU Scheduling (IMPLEMENTED ✅)
 
-Two cores and two NPUs now exist; the scheduling model is:
+Four cores and two NPUs now exist; the two-core scheduling model below is
+the base case:
 
 With two cores, scheduling becomes:
 
 ```
 Core 0 (primary):          Core 1 (secondary):
-├── Boot, init DDR3L      ├── Idle (waiting for work)
+├── Boot, init DDR3       ├── Idle (waiting for work)
 ├── Load firmware          ├── 
 ├── GEMM #1 → NPU queue   ├── 
 ├── GEMM #2 → NPU queue   ├── 
@@ -232,10 +252,11 @@ Core 1 offloads:
 
 ### 4.1 Current Bottleneck
 
-The DDR3L bus is 16-bit (MT41K128M16JT-125). With the 64-bit AXI DMA:
-- Read: 64-bit beats (8 bytes/cycle at 200 MHz = 1.6 GB/s peak)
-- Write: 32-bit beats (4 bytes/cycle at 200 MHz = 0.8 GB/s peak)
-- Actual: ~60% utilization due to arbitration = ~1.0 GB/s effective
+The DDR3 bus is 16-bit (512 MB; the board part is MT41K256M16HA-187E,
+MIG selects MT41K256M16HA-125 at 2500 ps / 800 MT/s). With the 64-bit AXI DMA:
+- Read: 64-bit beats (8 bytes/cycle at 100 MHz = 0.8 GB/s peak)
+- Write: 32-bit beats (4 bytes/cycle at 100 MHz = 0.4 GB/s peak)
+- Actual: ~60% utilization due to arbitration = ~0.5 GB/s effective
 
 ### 4.2 Impact on 8×8 NPU
 
@@ -244,10 +265,10 @@ For an 8×8 INT8 GEMM (M=8, N=8, K=16):
 - B: 16×8 = 128 bytes
 - C: 8×8 = 64 bytes (INT32)
 - Total DDR transfer: ~320 bytes
-- DDR time: ~320 ns (at 1 GB/s)
+- DDR time: ~640 ns (at 0.5 GB/s)
 - NPU compute time: ~8 cycles × 8 ns = ~64 ns (at 125 MHz)
 
-**DDR is 5× slower than compute.** The NPU spends most of its time waiting
+**DDR is 10× slower than compute.** The NPU spends most of its time waiting
 for DDR.
 
 ### 4.3 Optimization: DMA Prefetch
@@ -258,9 +279,10 @@ latency by ~50%.
 
 ### 4.4 Optimization: Double-Buffer DDR
 
-For v2, a second DDR3L chip (or wider bus) would double bandwidth:
-- 32-bit DDR3L: 3.2 GB/s peak → NPU compute-bound instead of DDR-bound
-- Board change required (Arty A7-100T has only one DDR3L chip)
+For v2, a second DDR3 chip (or wider bus) would double bandwidth:
+- 32-bit DDR3: 3.2 GB/s peak → NPU compute-bound instead of DDR-bound
+- Board change required (the Arty A7-100T of the time has only one DDR3L chip;
+  the board now is the Nexys Video, whose DDR3 is likewise a single device)
 
 ---
 
@@ -269,8 +291,8 @@ For v2, a second DDR3L chip (or wider bus) would double bandwidth:
 ### Phase 1: Single-core SoC (done)
 - [x] 8×8 systolic array
 - [x] 4-entry NPU command queue
-- [x] DDR3L MIG controller
-- [x] Arty A7-100T board bring-up firmware
+- [x] MIG DDR3 controller
+- [x] Nexys Video (`xc7a200tsbg484-1`) board bring-up firmware
 - [x] ECP5 and Artix-7 synthesis flows
 
 ### Phase 2: Dual-core + 2-NPU groundwork (done)
@@ -284,14 +306,15 @@ For v2, a second DDR3L chip (or wider bus) would double bandwidth:
       registered AXI timing)
 - [x] Dual-core firmware test (Test 9: handshake + per-core GEMM verify)
 
-### Phase 3: 4-core + 2-NPU (ambitious, ~6-8 weeks)
+### Phase 3: Coherence stack on the routed 4-core + 2-NPU SoC (ambitious, ~6-8 weeks)
 
-Target: 4 cores, 2 NPUs, coherent memory hierarchy, real interrupt
-routing, and a memory controller that copes with mixed CPU/NPU traffic.
+Target: cache coherence for the routed 4 cores, real interrupt routing,
+and a memory controller that copes with mixed CPU/NPU traffic.
 
-- [ ] Cores 2-3: same boot-ROM poll architecture, new `CORE_RESET_PC`
+- [x] Cores 2-3: same boot-ROM poll architecture, new `CORE_RESET_PC`
       values + per-core RELEASE slots (mechanical; independent of
-      coherence work)
+      coherence work; done — `CORE2_RELEASE` `0x4000_0FF8`,
+      `CORE3_RELEASE` `0x4000_0FFC`, all four cores in the routed build)
 - [ ] **64 KB shared L2** (point of coherence between per-core L1s and
       DDR)
 - [ ] **MESI directory-based coherency**: per-core L1 ownership states,
@@ -303,12 +326,16 @@ routing, and a memory controller that copes with mixed CPU/NPU traffic.
       scheduling in a new memory-controller front-end)
 
 Sequencing: APLIC → L2 → MESI directory → DDR reorder (coherence is
-first built against the L2, then made multi-core).  Cores 3-4 can be
-added at any point.
+first built against the L2, then made multi-core).  All four cores are
+already routed (CPU0-3), so the remaining work is coherence, not core
+count.
 
-**Feasibility note:** 4 cores + 64 KB L2 + MESI directory will not fit
-Arty A7-200T (2 cores alone project ~35%).  Phase 3 is ASIC-class or
-requires a larger part (e.g. Nexys Video at ~$250).
+**Feasibility note:** the routed 4-core SoC is already 120,013 LUTs — **89.2%**
+of the 134.6K-LUT `XC7A200T` (§2.1) and 189% of the Arty A7-100T's 63K LUTs.
+With only 14,587 LUTs (10.8%) left on the `XC7A200T`, the remaining Phase 3
+blocks (64 KB L2 + MESI directory + APLIC + DDR reorder) do not fit it
+either: Phase 3 is ASIC-class or needs a device larger than the Nexys Video
+(Kintex-7/Alveo-class).
 
 ### Phase 4: Advanced (long-term)
 - [ ] NPU hardware scheduler (auto-dispatch from DDR-resident queue)
@@ -322,7 +349,7 @@ requires a larger part (e.g. Nexys Video at ~$250).
 
 | Risk | Impact | Likelihood | Mitigation |
 |------|--------|------------|------------|
-| 4 cores + 64KB L2 + MESI don't fit Arty A7-200T | Blocks Phase 3 on current board | High | Use Nexys Video (same part) or target ASIC flow |
+| The Phase 3 coherence blocks (64KB L2 + MESI) don't fit the Arty A7-100T, nor the 134.6K-LUT `XC7A200T` (the routed 4-core SoC already uses 89.2%) | Blocks Phase 3 on the Nexys Video | High | Move to a larger part (Kintex-7/Alveo) or the ASIC flow |
 | MESI directory subtle bugs (lost invalidations, stale ownership) | Data corruption | Medium | Formal verification on the coherence FSM; directed multi-core mailbox tests |
 | Shared L2 becomes the new bottleneck | NPU underutilized | Medium | DDR reordering; wider data path |
 | DDR bandwidth still bottleneck | NPU underutilized | High (already 5:1 ratio) | DMA prefetch, command coalescing, DDR reorder |
@@ -333,25 +360,28 @@ requires a larger part (e.g. Nexys Video at ~$250).
 
 ## 7. Recommendations
 
-1. **Dual-core and 2-NPU are banked.**  The remaining Phase 3 work is
-   the coherence stack, APLIC, and DDR reordering — architectural, not
+1. **Four cores and 2-NPU are banked.**  The routed, measured SoC
+   already has 4 cores + 2 NPUs; the remaining Phase 3 work is the
+   coherence stack, APLIC, and DDR reordering — architectural, not
    incremental.
 
 2. **Build in this order: APLIC → shared L2 → MESI directory → DDR
    reorder.**  APLIC is self-contained (good warm-up), the L2 is the
-   coherence point, MESI makes it multi-core, and reordering only pays
+   coherence point, MESI makes it cache-coherent, and reordering only pays
    off once the L2 aggregates traffic.
 
-3. **Cores 3-4 are independent of coherence.**  Add them whenever;
-   they reuse the verified boot/poll architecture.
+3. **Cores 2-3 are already in the routed build.**  They reuse the
+   verified boot/poll architecture (`CORE2/3_RELEASE`), so Phase 3 has no
+   remaining core-count work; only the coherence stack does.
 
-4. **Plan the board now.**  Phase 3 exceeds the A7-200T; decide between
-   Nexys Video and the ASIC flow before the coherence work lands.
+4. **Plan the board now.**  The remaining Phase 3 work exceeds the
+   `XC7A200T` device; decide between a larger part (Kintex-7/Alveo) and the
+   ASIC flow before the coherence work lands.
 
 5. **Let grxcp handle command coalescing.**  The NPU already supports
    arbitrary M/N/K. The backend should batch small GEMMs into larger
    ones (documented for the grxcp team).
 
-6. **Use the NPU queue lock pattern.**  Both cores can queue GEMMs to
+6. **Use the NPU queue lock pattern.**  All four cores can queue GEMMs to
    the shared NPU CSRs; production firmware should take a software
    spinlock around queue programming.

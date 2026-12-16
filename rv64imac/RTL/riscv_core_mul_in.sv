@@ -8,169 +8,75 @@ module riscv_core_mul_in
   input   logic [1:0]      i_mul_in_control,
   input   logic            i_mul_in_isword,
   output  logic [XLEN-1:0] o_mul_in_multiplicand,
-  output  logic [XLEN-1:0] o_mul_in_multiplier
+  output  logic [XLEN-1:0] o_mul_in_multiplier,
+  output  logic            o_mul_in_booth_signed
 );
 
-logic [1:0] srcA_srcB_sign;             // sign-bit of muld & mulr
-logic [1:0] srcA_srcB_word_sign;        // sign-bit of w_muld & w_mulr
+localparam [1:0] MUL    = 2'b00;
+localparam [1:0] MULH   = 2'b01;
+localparam [1:0] MULHSU = 2'b10;
+localparam [1:0] MULHU  = 2'b11;
 
 logic [XLEN-1:0] srcA_comp;
 logic [XLEN-1:0] srcB_comp;
 
-logic [XLEN-1:0] wsrcA_comp;
-logic [XLEN-1:0] wsrcB_comp;
-
-localparam [1:0] MUL    = 2'b00;        //XLEN-bit x XLEN-bit multiplication of signed rs1 by signed rs2 and places the *lower* XLEN bits in the destination register.
-localparam [1:0] MULH   = 2'b01;        //XLEN-bit x XLEN-bit multiplication of signed rs1 by signed rs2 and places the *upper* XLEN bits in the destination register.
-localparam [1:0] MULHSU = 2'b10;        //XLEN-bit x XLEN-bit multiplication of *signed* rs1 by *unsigned* rs2 and places the *upper* XLEN bits in the destination register.
-localparam [1:0] MULHU  = 2'b11;        //XLEN-bit x XLEN-bit multiplication of *unsigned* rs1 by *unsigned* rs2 and places the *upper* XLEN bits in the destination register.
-localparam [1:0] MULW   = 2'b00;        //multiplies the lower 32 bits of the source registers, placing the sign-extension of the lower 32 bits of the result into the destination register.
-
-assign srcA_srcB_sign = {i_mul_in_srcA[XLEN-1], i_mul_in_srcB[XLEN-1]};
-assign srcA_srcB_word_sign = {i_mul_in_srcA[XLEN/2-1], i_mul_in_srcB[XLEN/2-1]};
+logic [XLEN-1:0]   srcA_word;
+logic [XLEN-1:0]   srcA_word_comp;
+logic [XLEN/2-1:0] srcB_word_comp;
 
 assign srcA_comp = ~i_mul_in_srcA + 1'b1;
 assign srcB_comp = ~i_mul_in_srcB + 1'b1;
 
-assign wsrcA_comp = ~i_mul_in_srcA[XLEN/2-1:0] + 1'b1;
-assign wsrcB_comp = ~i_mul_in_srcB[XLEN/2-1:0] + 1'b1;
+// Word operands: sign-extend the low 32 bits before the negation, so the
+// 64-bit multiplicand keeps the two's-complement value of the 32-bit result.
+assign srcA_word      = {{(XLEN/2){i_mul_in_srcA[XLEN/2-1]}}, i_mul_in_srcA[XLEN/2-1:0]};
+assign srcA_word_comp = ~srcA_word + 1'b1;
+assign srcB_word_comp = ~i_mul_in_srcB[XLEN/2-1:0] + 1'b1;
+
+// The signed flag tells the booth to sign-extend the multiplicand.  MUL/MULH
+// negate the multiplicand when the multiplier is negative, so the product is
+// the two's-complement product.  MULHSU keeps the signed multiplicand.  The
+// one exception is A = -2^(XLEN-1) with a negative multiplier: its magnitude
+// 2^(XLEN-1) is not a signed XLEN-bit value, so the 0x8000... pattern must be
+// treated as unsigned.
+assign o_mul_in_booth_signed =
+  i_mul_in_isword ? 1'b1 :
+  (i_mul_in_control == MULHU) ? 1'b0 :
+  !((i_mul_in_control == MUL || i_mul_in_control == MULH) &&
+    i_mul_in_srcB[XLEN-1] &&
+    (i_mul_in_srcA == {1'b1, {(XLEN-1){1'b0}}}));
 
 always_comb
   begin: instr_proc
-    if (!i_mul_in_isword) 
+    if (!i_mul_in_isword)
       begin
         case (i_mul_in_control)
-          MUL:
+          MUL, MULH:
             begin
-              case (srcA_srcB_sign)
-                2'b00:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end 
-                2'b01:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = srcB_comp;
-                  end
-                2'b10:
-                  begin
-                    o_mul_in_multiplicand = srcA_comp;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end
-                2'b11:
-                  begin
-                    o_mul_in_multiplicand = srcA_comp;
-                    o_mul_in_multiplier = srcB_comp;
-                  end
-                default:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end
-              endcase
-            end
-          MULH:
-            begin
-              case (srcA_srcB_sign)
-                2'b00:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end 
-                2'b01:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = srcB_comp;
-                  end
-                2'b10:
-                  begin
-                    o_mul_in_multiplicand = srcA_comp;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end
-                2'b11:
-                  begin
-                    o_mul_in_multiplicand = srcA_comp;
-                    o_mul_in_multiplier = srcB_comp;
-                  end
-                default:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end
-              endcase
+              o_mul_in_multiplicand = i_mul_in_srcB[XLEN-1] ? srcA_comp : i_mul_in_srcA;
+              o_mul_in_multiplier   = i_mul_in_srcB[XLEN-1] ? srcB_comp : i_mul_in_srcB;
             end
           MULHSU:
             begin
-              casex (srcA_srcB_sign)
-                2'b0x:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end 
-                2'b1x:
-                  begin
-                    o_mul_in_multiplicand = srcA_comp;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end
-                default:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA;
-                    o_mul_in_multiplier = i_mul_in_srcB;
-                  end
-              endcase
+              o_mul_in_multiplicand = i_mul_in_srcA;
+              o_mul_in_multiplier   = i_mul_in_srcB;
             end
           MULHU:
             begin
               o_mul_in_multiplicand = i_mul_in_srcA;
-              o_mul_in_multiplier = i_mul_in_srcB;
+              o_mul_in_multiplier   = i_mul_in_srcB;
             end
           default:
             begin
               o_mul_in_multiplicand = i_mul_in_srcA;
-              o_mul_in_multiplier = i_mul_in_srcB;
+              o_mul_in_multiplier   = i_mul_in_srcB;
             end
         endcase
       end
     else
       begin
-        case (i_mul_in_control)
-          MULW:
-            begin
-              case (srcA_srcB_word_sign)
-                2'b00:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA[XLEN/2-1:0];
-                    o_mul_in_multiplier = i_mul_in_srcB[XLEN/2-1:0];
-                  end 
-                2'b01:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA[XLEN/2-1:0];
-                    o_mul_in_multiplier = wsrcB_comp;
-                  end
-                2'b10:
-                  begin
-                    o_mul_in_multiplicand = wsrcA_comp;
-                    o_mul_in_multiplier = i_mul_in_srcB[XLEN/2-1:0];
-                  end
-                2'b11:
-                  begin
-                    o_mul_in_multiplicand = wsrcA_comp;
-                    o_mul_in_multiplier = wsrcB_comp;
-                  end
-                default:
-                  begin
-                    o_mul_in_multiplicand = i_mul_in_srcA[XLEN/2-1:0];
-                    o_mul_in_multiplier = i_mul_in_srcB[XLEN/2-1:0];
-                  end
-              endcase
-            end
-          default:
-            begin
-              o_mul_in_multiplicand = i_mul_in_srcA[XLEN/2-1:0];
-              o_mul_in_multiplier = i_mul_in_srcB[XLEN/2-1:0];
-            end
-        endcase
+        o_mul_in_multiplicand = i_mul_in_srcB[XLEN/2-1] ? srcA_word_comp : srcA_word;
+        o_mul_in_multiplier   = i_mul_in_srcB[XLEN/2-1] ? srcB_word_comp : i_mul_in_srcB[XLEN/2-1:0];
       end
   end
 

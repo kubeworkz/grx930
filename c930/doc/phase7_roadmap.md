@@ -223,8 +223,9 @@ at 60K cycles/sec).
    unblocks three of five benchmark shapes. Not blocking Phase 7's first
    green run, but blocking full performance.
 
-7. **Real hardware** — an FPGA bitstream for the Arty A7-35T (we have
-   Vivado results at 587 MHz) would close the exit gate definitively.
+7. **Real hardware** — an FPGA bitstream for the Nexys Video
+   (`xc7a200tsbg484-1`; we have Vivado results at 587 MHz) would close the exit
+   gate definitively.
 
 ---
 

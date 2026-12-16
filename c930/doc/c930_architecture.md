@@ -1,6 +1,6 @@
 # GRX930 SoC — Architecture Specification
 
-**Status:** Implemented (RTL verified, bitstream on Arty A7-35T).
+**Status:** Implemented (RTL verified; routed four-core bitstream on XC7A200TSBG484-1, Nexys Video).
 **Target audience:** grxcp Phase 7 backend authors, SoC integrators, verification.
 **Companion:** `c930/rtl/` (RTL), `c930/tb/` (testbenches), `c930/synth_xilinx/` (Vivado flow).
 
@@ -206,7 +206,7 @@ The `CLK_DIV` parameter on `c930_soc_top` divides the input clock:
 | `CLK_DIV` | Core clock | Notes |
 |------------|-----------|-------|
 | 1 | = input clock | Default (Icarus testbenches, ECP5 flow) |
-| 2 | input / 2 | Arty A7-35T (100 MHz → 50 MHz) |
+| 2 | input / 2 | Routed XC7A200T build (100 MHz → 50 MHz) |
 
 The `DONT_TOUCH` attribute on the divider FFs preserves the clock-generation
 hierarchy through Vivado synthesis. Even if the generated-clock XDC constraint
@@ -750,26 +750,32 @@ the NPU does not support).
 
 ## 11. FPGA Resource Utilization and Board Recommendation
 
-### Target board: Digilent Arty A7-100T
+### Target board: Digilent Nexys Video (XC7A200T)
 
-**Part:** XC7A100TCSG324-1 | **Board:** ~$130 | **DDR3L:** 256 MB on-board
+**Part:** xc7a200tsbg484-1
 
-The Arty A7-100T is the recommended board for the C930 SoC. The -35T variant
-(20.8K LUTs) was too small for the full NPU+DMA+64-bit-AXI design (~32K LUTs);
-the -100T (63.4K LUTs) fits at 52% utilization with room to spare.
+The Nexys Video is the recommended board for the GRX930 SoC. The routed
+four-core build needs 120,013 LUTs, which overflows the Arty A7-100T
+(120,013 / 63,400 = 189%) and fits the 200T at 89.2% utilization.
 
-### Artix-7-100T (Vivado 2026.1, routed implementation)
+### Artix-7 200T — full four-core SoC (Vivado 2026.1, routed implementation)
 
 | Resource | Used | Available | Utilization |
 |----------|------|-----------|-------------|
-| Slice LUTs | 32,767 | 63,400 | 51.7% |
-| Slice Registers | 14,939 | 126,800 | 11.8% |
-| DSP48E1 | 43 | 240 | 17.9% |
-| RAMB36E1 | 8 | 135 | 5.9% |
+| Slice LUTs | 120,013 | 134,600 | 89.2% |
+| Slice Registers | 59,852 | 269,200 | 22.2% |
+| DSP48E1 | 244 | 740 | 33.0% |
+| RAMB36E1 | 55 | 365 | 15.1% |
 
 **Core clock:** 50 MHz (100 MHz board oscillator / CLK_DIV=2).
-**Routed Fmax:** **44.6 MHz** (WNS -2.439 ns at 50 MHz constraint).
-**DRC:** 0 errors (post-implementation).
+**Routed Fmax:** `sys_clk` **~121 MHz** (WNS +7.787 ns, 0 failing endpoints);
+`core_clk` **39.2 MHz** (WNS −5.495 ns, TNS −1,132.201 ns, **1,843 failing
+endpoints of 157,918**) — core-clock closure is open work.
+
+Vivado reports 134,600 LUTs / 269,200 FFs, giving 89.16% / 22.23%; the table
+uses the datasheet capacity convention (134,600 / 269,200). The earlier FBG484
+build (`xc7a200tfbg484-1`) was DRC clean and reported 133,800 LUTs / 267,600
+FFs = 93.97% / 25.04%.
 
 ### ECP5-85F (nextpnr, for comparison)
 
@@ -782,16 +788,17 @@ the -100T (63.4K LUTs) fits at 52% utilization with room to spare.
 
 **Routed Fmax:** 29.6 MHz (seed 2, best of sweep).
 
-### Why Artix-7 is faster
+### Why Artix-7 is faster (4×4-era comparison)
 
 Artix-7 has **dedicated CARRY4 carry-chain primitives** — the same 64-bit
 arithmetic paths that consumed ~26 ns of logic on ECP5 become ~7 ns on
 Artix-7. The FP16 accumulator critical path drops from 40 LUT levels
 (ECP5) to 33 LUT levels + 15 CARRY4 slices.
 
-**Fmax improvement: 44.6 MHz / 29.6 MHz = 1.51× over ECP5.**
+**Fmax improvement: 44.6 MHz / 29.6 MHz = 1.51× over ECP5** — measured on
+the pre-widening 4×4 design; the routed 8×8 four-core build supersedes it.
 
-### Artix-7 200T (8×8 NPU array)
+### Artix-7 200T — NPU only (8×8 array; excludes the four RV64IMAC cores)
 
 | Resource | Used | Available | Utilization |
 |----------|------|-----------|-------------|
@@ -805,25 +812,30 @@ Artix-7. The FP16 accumulator critical path drops from 40 LUT levels
 
 The 8×8 array with FP16 accumulators needs ~72K LUTs — fits comfortably
 on the 200T (53.5%). The FP16 CLA subtractor and barrel shifter dominate
-(~800 LUTs/PE × 64 PEs = ~51K LUTs for accumulators alone).
+(~800 LUTs/PE × 64 PEs = ~51K LUTs for accumulators alone). This table is
+the NPU alone; it excludes the four RV64IMAC cores and the SoC fabric
+(120,013 LUTs above).
 
 ### Other boards considered
 
 | Board | Part | LUTs | Fit? | Notes |
 |-------|------|------|------|-------|
-| **Arty A7-100T** | XC7A100TCSG324-1 | 63.4K | ✅ | Smaller parameterized array only — 8×8 (~72K LUTs) overflows; the old 52% figure is a pre-widening 4×4-era measurement |
-| **Artix-7 200T** | XC7A200TFBG484-1 | 134.6K | ✅ 53% | **8×8 array target, 513.8 MHz** |
+| **Nexys Video (XC7A200T)** | xc7a200tsbg484-1 | 134.6K | ✅ 89.2% | **Routed four-core SoC target; `sys_clk` ~121 MHz, `core_clk` 39.2 MHz (WNS −5.495 ns)** |
+| Artix-7 200T (NPU only, OOC) | XC7A200T-1 (die) | 134.6K | ✅ 53.5% | 8×8 NPU array, 513.8 MHz — excludes the four cores |
+| Arty A7-100T | XC7A100TCSG324-1 | 63.4K | ❌ 189% | Routed four-core SoC overflows; 8×8 NPU alone fits at 53.5%; old 52% figure is pre-widening 4×4-era |
 | Arty A7-35T | XC7A35TCSG324-1 | 20.8K | ❌ 76% | Too small |
-| Nexys A7-100T | XC7A100TCSG324-1 | 63.4K | ✅ | Same FPGA, more I/O, $180 |
+| Nexys A7-100T | XC7A100TCSG324-1 | 63.4K | ❌ 189% | Same FPGA as Arty A7-100T — also too small for the routed four-core SoC; $180 |
 | Basys 3 | XC7A35TCPG236-1 | 20.8K | ❌ | Too small |
 | Genesys ZU | ZU3EG | 154K | ✅ | Overkill — Zynq UltraScale+, $350 |
 
-### DDR3L integration
+### DDR3 integration
 
-The Arty A7-100T has a 256 MB DDR3L chip (MT41K128M16JT-125) directly
-connected to the FPGA. The `c930_ddr3l` module replaces the behavioral DDR
-stub with a MIG 7 Series controller, bridging the CPU cache-line ports and
-NPU DMA to the real DDR3L chip. See Section 14.8 for integration details.
+The `c930_ddr3l` wrapper targets the Nexys Video's MIG 7 Series controller
+(512 MB DDR3, board part MT41K256M16HA-187E; MIG selects MT41K256M16HA-125 at
+2500 ps / 800 MT/s, 1.5 V). The routed 200T build excludes both the
+behavioral DDR model and that MIG wrapper and instead uses the synth-only
+BRAM DDR stub (`synth/c930_ddr_stub.sv`); no XC7A200T MIG has been generated
+yet. See Section 14.8 for integration details.
 
 ---
 

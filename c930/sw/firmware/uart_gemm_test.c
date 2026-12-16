@@ -31,8 +31,39 @@
  * on one set of buffers sized for the PTA sweep's shape, then replies 'A' once
  * the batch is done.  It is the feed measurement's command (grxcp
  * pta_program_plan.md, F0) and needs the NPU built at that shape; the host
- * reads C back through the DDR backdoor.
+ * reads C back through the DDR backdoor.  `count` is 1..255 and M/N/K are
+ * within GEMM_MAX_M/N/K: a batch this build cannot take is refused before
+ * the FIFO with a bare 'E', as handle_gemm refuses its dims, so nothing is
+ * dispatched and seq, STATUS and C are unchanged.
  *   A -> 0x8000 (16 KB), B -> 0xC000, C -> 0xC800
+ *
+ * Bulk DDR access (G3), so a host can place A/B and read C without a
+ * backdoor.  Both commands are two-phase, so a rejected header never leaves
+ * an unread payload behind:
+ *
+ *   'U' addr[4] len[4]        -> 'K' | 'E' code
+ *       payload[len] crc[2]   -> 'A' | 'E' code
+ *
+ *   'D' addr[4] len[4]        -> 'K' | 'E' code
+ *       payload[len] crc[2] 'A'
+ *
+ *   addr and len are little-endian; crc is CRC-16/CCITT-FALSE over addr, len
+ *   and payload (sw/firmware/grx_bulk.h).  len is 1..256, the address is in
+ *   the 0x8000-0xEFFF window, and 'U' refuses the two read-only pages at
+ *   0x9C00 (device descriptor) and 0x9E00 (completion page).  An upload writes
+ *   nothing unless its CRC matches.  The full specification is
+ *   doc/G3_bulk_ddr_upload.md.
+ *
+ * Completion (G4).  NPU0's o_irq is APLIC source 1.  The handler claims and
+ * completes it and publishes a sequence number and a STATUS snapshot into the
+ * completion page at 0x9E00; the command path appends the counters before it
+ * ACKs.  Nothing here polls STATUS.DONE for completion.  A host reads the page
+ * with 'D' (no interrupt line reaches it over UART -- see
+ * doc/G4_completion_contract.md).
+ *
+ * Device descriptor (G3/G4).  At 0x9C00, read with 'D'.  Words 3..5 are this
+ * build's MAX_M/MAX_N/MAX_K, so a host takes its limits from the device
+ * instead of assuming one SoC's synthesis parameters.
  *
  * Build (sim, Verilator SoC -- core boots at PC=0):
  *   make TARGET=uart_gemm_test ASM_SRCS=start_sim.S \
@@ -41,6 +72,8 @@
 
 #include <stdint.h>
 #include <stddef.h>
+
+#include "grx_bulk.h"
 
 // ============================================================================
 // UART (c930_uart.sv, AXI4-Lite slave at 0x4000_1000)
@@ -71,6 +104,9 @@
 #define NPU_B_BASE      (*(volatile uint32_t*)(NPU0_BASE + 0x18))
 #define NPU_C_BASE      (*(volatile uint32_t*)(NPU0_BASE + 0x1c))
 #define NPU_PREC        (*(volatile uint32_t*)(NPU0_BASE + 0x20))
+#define NPU_CYCLE       (*(volatile uint32_t*)(NPU0_BASE + 0x24))  // R: free-running cycles
+#define NPU_OP_COUNT    (*(volatile uint32_t*)(NPU0_BASE + 0x2c))  // R: MAC operations
+#define NPU_STALL_COUNT (*(volatile uint32_t*)(NPU0_BASE + 0x30))  // R: stall cycles
 #define NPU_QUEUE_STAT  (*(volatile uint32_t*)(NPU0_BASE + 0x38))  // R: [3:0] occupancy [4] full
 
 #define NPU_QUEUE_OCC   0x0F
@@ -88,9 +124,19 @@
 #define GEMM_C_ADDR     0x9800
 
 // ---- Hardware limits (c930_soc_top.sv defaults) ----
+// Override at compile time for a SoC built with other MAX_M/N/K (the F0 feed
+// build is MAX_M=64).  These are published in the descriptor (words 3..5) and
+// are the values every host must take its limits from -- hardcoding one SoC's
+// numbers in a driver is wrong by construction.
+#ifndef GEMM_MAX_M
 #define GEMM_MAX_M      8
+#endif
+#ifndef GEMM_MAX_N
 #define GEMM_MAX_N      12
+#endif
+#ifndef GEMM_MAX_K
 #define GEMM_MAX_K      16
+#endif
 
 // ---- 'Q' (feed measurement) buffers, sized for M=64 N=8 K=256 ----
 #define F0_A_ADDR       0x8000
@@ -131,6 +177,197 @@ void uart_write_hex8(uint8_t val) {
 }
 
 // ============================================================================
+// G4 - completion IRQ contract
+// ----------------------------------------------------------------------------
+// NPU0's o_irq is APLIC source 1 (rising edge, priority 3).  The source is
+// still claimed and completed, but from the wait loop instead of a trap
+// vector: this core drops the mret redirect, so a handler's mret falls
+// through into the halfword padding after it, takes an illegal-instruction
+// trap and re-enters the handler forever (measured: mcause=2 at mepc=0x70,
+// ~12,000 entries, no C streamed).  The claim read takes the source (the
+// APLIC sets isv), seq and STATUS are published into the completion page,
+// and the same id written back completes it.  A claim of any other source
+// is counted in GRX_COMP_W_SPUR, as the handler counted every claim other
+// than source 1; 0 alone means nothing is pending.  Machine interrupts
+// stay disabled, so no trap is taken with a handler that cannot return
+// here.
+// The command path appends the counters and only then ACKs, so a host that
+// has the ACK has a whole record.  STATUS.DONE is *not* the completion
+// signal: it is a latch cleared only by the next START, so it cannot
+// identify which command finished (c930_npu_csr.sv header).
+// ============================================================================
+#define APLIC_BASE        0x40004000ULL
+#define APLIC_PRIO_1      (*(volatile uint32_t *)(APLIC_BASE + 0x00))
+#define APLIC_ENABLE_M    (*(volatile uint32_t *)(APLIC_BASE + 0x0C))
+#define APLIC_THRESHOLD   (*(volatile uint32_t *)(APLIC_BASE + 0x10))
+#define APLIC_CLAIM       (*(volatile uint32_t *)(APLIC_BASE + 0x14))
+#define APLIC_SOURCECFG_1 (*(volatile uint32_t *)(APLIC_BASE + 0x18))
+
+static volatile uint32_t *const comp_page =
+    (volatile uint32_t *)(uintptr_t)GRX_COMP_ADDR;
+
+static void npu_irq_init(void)
+{
+    APLIC_PRIO_1      = 3;
+    APLIC_SOURCECFG_1 = 2;      // rising edge: o_irq is a one-cycle pulse
+    APLIC_THRESHOLD   = 0;
+    APLIC_ENABLE_M    = 0x2;    // source 1 (NPU0) only; UART stays polled
+    // Machine interrupts stay disabled: wait_completions() claims the source
+    // (see the contract above), so no trap is taken on this core.
+}
+
+static void completion_page_init(void)
+{
+    for (uint32_t i = 0; i < GRX_COMP_WORDS; i++) comp_page[i] = 0;
+    comp_page[GRX_COMP_W_MAGIC]   = GRX_COMP_MAGIC;
+    comp_page[GRX_COMP_W_VERSION] = GRX_COMP_VERSION;
+}
+
+static uint32_t completion_seq(void)
+{
+    return comp_page[GRX_COMP_W_SEQ];
+}
+
+// Wait for `count` completions since `start`, which the caller samples BEFORE
+// it issues START: a short GEMM can finish while the START store is still in
+// flight, and sampling afterwards would wait for a completion that already
+// happened.  A refused START never completes, so ERROR with an empty queue and
+// an idle engine ends the wait instead of hanging it.
+static int wait_completions(uint32_t start, uint32_t count)
+{
+    while ((uint32_t)(completion_seq() - start) < count) {
+        // Claim the APLIC source.  The read returns 0 when nothing is
+        // pending and 1 for NPU0; a claim takes the source (isv), so a
+        // non-zero id is written back to complete it.  seq and STATUS are
+        // published here, which is what the trap handler used to do.
+        uint32_t src = APLIC_CLAIM;
+        if (src == 1) {
+            comp_page[GRX_COMP_W_SEQ]    = completion_seq() + 1;
+            comp_page[GRX_COMP_W_STATUS] = NPU_STATUS;
+        } else if (src != 0) {
+            // The handler counted every claim of a source other than NPU0;
+            // the poll counts those too, but not the 0 of an empty claim.
+            comp_page[GRX_COMP_W_SPUR] = comp_page[GRX_COMP_W_SPUR] + 1;
+        }
+        if (src != 0)
+            APLIC_CLAIM = src;
+        if ((NPU_STATUS & NPU_STATUS_ERROR) &&
+            !(NPU_QUEUE_STAT & NPU_QUEUE_OCC) &&
+            !(NPU_STATUS & NPU_STATUS_BUSY))
+            return -1;
+    }
+    return 0;
+}
+
+// The counter half of the record; the ISR wrote seq and STATUS.
+static void publish_completion(void)
+{
+    comp_page[GRX_COMP_W_OPS]   = NPU_OP_COUNT;
+    comp_page[GRX_COMP_W_CYCLE] = NPU_CYCLE;
+    comp_page[GRX_COMP_W_STALL] = NPU_STALL_COUNT;
+    comp_page[GRX_COMP_W_QUEUE] = NPU_QUEUE_STAT;
+    comp_page[GRX_COMP_W_IRQ]   = completion_seq();
+}
+
+static void publish_descriptor(void)
+{
+    volatile uint32_t *d = (volatile uint32_t *)(uintptr_t)GRX_DESC_ADDR;
+    d[GRX_DESC_W_MAGIC]    = GRX_DESC_MAGIC;
+    d[GRX_DESC_W_VERSION]  = GRX_DESC_VERSION;
+    d[GRX_DESC_W_PROTO]    = GRX_BULK_PROTO_VERSION;
+    d[GRX_DESC_W_MAX_M]    = GEMM_MAX_M;
+    d[GRX_DESC_W_MAX_N]    = GEMM_MAX_N;
+    d[GRX_DESC_W_MAX_K]    = GEMM_MAX_K;
+    d[GRX_DESC_W_QUEUE]    = 4;            // QUEUE_MAX at 0x3C
+    d[GRX_DESC_W_DDR]      = 65536;
+    d[GRX_DESC_W_CHUNK]    = GRX_BULK_CHUNK;
+    d[GRX_DESC_W_START]    = GRX_BULK_START;
+    d[GRX_DESC_W_END]      = GRX_BULK_END;
+    d[GRX_DESC_W_COMP]     = GRX_COMP_ADDR;
+    d[GRX_DESC_W_COMPVER]  = GRX_COMP_VERSION;
+    d[GRX_DESC_W_FLAGS]    = GRX_DESC_FLAG_IRQ | GRX_DESC_FLAG_COMP_PAGE |
+                             GRX_DESC_FLAG_TILE_LIMITS;
+    d[GRX_DESC_W_A]        = GEMM_A_ADDR;
+    d[GRX_DESC_W_B]        = GEMM_B_ADDR;
+    d[GRX_DESC_W_C]        = GEMM_C_ADDR;
+    for (uint32_t i = 17; i < GRX_DESC_WORDS; i++) d[i] = 0;
+}
+
+// ============================================================================
+// G3 - bulk DDR access
+// ============================================================================
+static uint8_t bulk_stage[GRX_BULK_CHUNK];
+
+static uint32_t read_u32_le(void)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) v |= (uint32_t)uart_read_char() << (8 * i);
+    return v;
+}
+
+static uint16_t read_u16_le(void)
+{
+    uint16_t v = (uint16_t)uart_read_char();
+    v |= (uint16_t)((uint16_t)uart_read_char() << 8);
+    return v;
+}
+
+static void bulk_error(uint8_t code)
+{
+    uart_write_string("ERR_BULK");
+    uart_write_hex8(code);
+    uart_write_char('E');
+}
+
+// 'U' addr[4] len[4] -> 'K' -> payload[len] crc[2] -> 'A' | 'E'.
+// Nothing is written to DDR unless the CRC matches, so a corrupted chunk leaves
+// the previous contents in place.
+void handle_upload(void)
+{
+    uint32_t addr = read_u32_le();
+    uint32_t len  = read_u32_le();
+
+    if (len == 0 || len > GRX_BULK_CHUNK) { bulk_error(GRX_BULK_ERR_CHUNK); return; }
+    if (!grx_bulk_writable(addr, len))    { bulk_error(GRX_BULK_ERR_RANGE); return; }
+    uart_write_char('K');
+
+    for (uint32_t i = 0; i < len; i++)
+        bulk_stage[i] = uart_read_char();
+    uint16_t sent = read_u16_le();
+    if (sent != grx_crc16_frame(addr, len, bulk_stage)) {
+        bulk_error(GRX_BULK_ERR_CRC);
+        return;
+    }
+
+    for (uint32_t i = 0; i < len; i++)
+        *(volatile uint8_t *)(uintptr_t)(addr + i) = bulk_stage[i];
+    uart_write_char('A');
+}
+
+// 'D' addr[4] len[4] -> 'K' -> payload[len] crc[2] 'A' | 'E'.
+void handle_download(void)
+{
+    uint32_t addr = read_u32_le();
+    uint32_t len  = read_u32_le();
+
+    if (len == 0 || len > GRX_BULK_CHUNK) { bulk_error(GRX_BULK_ERR_CHUNK); return; }
+    if (!grx_bulk_readable(addr, len))    { bulk_error(GRX_BULK_ERR_RANGE); return; }
+    uart_write_char('K');
+
+    uint16_t crc = GRX_CRC16_INIT;
+    for (int i = 0; i < 4; i++) crc = grx_crc16_update(crc, (uint8_t)(addr >> (8 * i)));
+    for (int i = 0; i < 4; i++) crc = grx_crc16_update(crc, (uint8_t)(len  >> (8 * i)));
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t b = *(volatile uint8_t *)(uintptr_t)(addr + i);
+        crc = grx_crc16_update(crc, b);
+        uart_write_char(b);
+    }
+    uart_write_char((uint8_t)(crc & 0xFF));
+    uart_write_char((uint8_t)(crc >> 8));
+    uart_write_char('A');
+}
+
+// ============================================================================
 // NPU GEMM
 // ============================================================================
 
@@ -148,6 +385,21 @@ void handle_queue(void) {
     uint8_t  count = uart_read_char();
     uint32_t k     = (uint32_t)k_lo | ((uint32_t)k_hi << 8);
 
+    // A batch this build cannot take is refused here, before the FIFO, with
+    // the bare 'E' the engine sends.  count 0 would otherwise ACK 'A' for
+    // zero commands, which a host cannot tell from a completed batch, and a
+    // dimension past the descriptor's limits is a shape no 'G' accepts either
+    // (handle_gemm refuses those with ERR_DIM).  Nothing dispatches, so seq,
+    // STATUS and C are as they were.
+    if (count == 0 ||
+        m < 1 || m > GEMM_MAX_M ||
+        n < 1 || n > GEMM_MAX_N ||
+        k < 1 || k > GEMM_MAX_K) {
+        uart_write_char('E');
+        return;
+    }
+
+    uint32_t seq0 = completion_seq();
     for (uint8_t i = 0; i < count; i++) {
         // A START against a full FIFO is silently dropped.
         while (NPU_QUEUE_STAT & NPU_QUEUE_FULL);
@@ -160,8 +412,9 @@ void handle_queue(void) {
         NPU_PREC   = prec;
         NPU_CTRL   = NPU_CTRL_START;
     }
-    while ((NPU_QUEUE_STAT & NPU_QUEUE_OCC) || (NPU_STATUS & NPU_STATUS_BUSY));
-    uart_write_char((NPU_STATUS & NPU_STATUS_ERROR) ? 'E' : 'A');
+    int rc = wait_completions(seq0, count);
+    publish_completion();
+    uart_write_char(rc == 0 ? 'A' : 'E');
 }
 
 // Run one GEMM on preloaded A/B buffers.  Returns 0 on success, -1 on bad
@@ -190,12 +443,20 @@ void handle_gemm(void) {
     NPU_C_BASE = GEMM_C_ADDR;
     NPU_PREC   = prec;
 
+    // Sample before submission: see wait_completions().
+    uint32_t seq0 = completion_seq();
+
     // START snapshots the CSRs into the queue and clears DONE/ERROR.
     NPU_CTRL = NPU_CTRL_START;
 
-    // Single command: DONE (latched, cleared by START) then BUSY drop.
-    while (!(NPU_STATUS & NPU_STATUS_DONE));
-    while (NPU_STATUS & NPU_STATUS_BUSY);
+    // Completion is the IRQ (G4), not a DONE poll: DONE is a latch cleared only
+    // by the next START, so it cannot say which command finished.
+    if (wait_completions(seq0, 1) != 0) {
+        publish_completion();
+        uart_write_char('E');
+        return;
+    }
+    publish_completion();
 
     // Stream C = M*N little-endian INT32 elements, then ACK.
     uint32_t total = (uint32_t)m * n * 4;
@@ -209,11 +470,13 @@ void handle_gemm(void) {
 // ============================================================================
 // Command processor
 // ============================================================================
-#define CMD_ECHO    'E'
-#define CMD_GEMM    'G'
-#define CMD_PING    'P'
-#define CMD_QUEUE   'Q'
-#define CMD_VERSION 'V'
+#define CMD_ECHO     'E'
+#define CMD_GEMM     'G'
+#define CMD_PING     'P'
+#define CMD_QUEUE    'Q'
+#define CMD_DOWNLOAD 'D'
+#define CMD_UPLOAD   'U'
+#define CMD_VERSION  'V'
 
 // Echo back received data + 'A' -- same as the echo firmware, so the shared
 // testbench's ECHO test holds for this firmware too.
@@ -261,6 +524,14 @@ void process_command(void) {
             handle_queue();
             break;
 
+        case CMD_UPLOAD:
+            handle_upload();
+            break;
+
+        case CMD_DOWNLOAD:
+            handle_download();
+            break;
+
         case CMD_VERSION:
             handle_version();
             break;
@@ -289,6 +560,12 @@ void startup_c(void) {
 
     // Initialize UART (115200 baud)
     uart_init();
+
+    // G3/G4: the pages a host reads instead of guessing, and the IRQ that makes
+    // completion an event rather than a STATUS.DONE poll.
+    publish_descriptor();
+    completion_page_init();
+    npu_irq_init();
 
     // Announce boot -- same banner as the echo firmware so the shared
     // testbench's banner drain stays byte-exact.

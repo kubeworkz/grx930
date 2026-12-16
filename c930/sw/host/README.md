@@ -6,8 +6,8 @@ errors, with two carriers behind one seam.
 
 ```bash
 make            # build libgrx_npu.a and the acceptance tests
-make test       # A1 and A3/A4 against sim/npu_dpi_shim.c, then U1-U6
-                # against a simulated firmware on a pty
+make test       # A1, A3/A4, A5 and A6 against sim/npu_dpi_shim.c,
+                # then U1-U6 against a simulated firmware on a pty
 ```
 
 ## What is here
@@ -21,6 +21,8 @@ make test       # A1 and A3/A4 against sim/npu_dpi_shim.c, then U1-U6
 | `grx_uart.c` | POSIX tty carrier, G3 two-phase `'U'`/`'D'` framing and CRC |
 | `tests/test_a1.c` | acceptance test A1 (enumerate) |
 | `tests/test_a3_batch.c` | acceptance tests A3/A4 (batch completion, queue full) |
+| `tests/test_a5_bounds.c` | acceptance test A5 (unaligned, out-of-window, overlapping, oversized) |
+| `tests/test_a6_error.c` | acceptance test A6 (STATUS.ERROR surfaces as `GRX_E_DEVICE`) |
 | `tests/test_u1_uart.c` | acceptance tests U1-U6 (G3 bulk over the UART carrier) |
 | `tests/test_i1_gemm_cmd.c` | acceptance tests I2-I4 ('G'/'Q' and the completion page) |
 | `tests/uart_fw_sim.c` | the firmware those tests talk to, forked onto a pty |
@@ -79,6 +81,21 @@ the test proves each piece:
 - a drain with no budget on a running command is `GRX_E_TIMEOUT`, and a
   carrier whose register writes are refused is `GRX_E_PROTO`, not
   `GRX_E_FULL`.
+
+A5 (`tests/test_a5_bounds.c`) proves the screening happens before any DMA:
+unaligned bases, bases below, at or straddling the window, and overlapping
+A/B/C ranges are refused with `GRX_E_RANGE` while the destination `C` stays
+the poison the test wrote and no command register is written. Oversized
+bulk uploads (past the window, and over 64 KB), an upload to the read-only
+completion page, and an empty upload are refused the same way, and a legal
+GEMM afterwards completes.
+
+A6 (`tests/test_a6_error.c`) injects a device fault at the register level,
+because the driver's own pre-check (A5) cannot produce one: a raw
+`CTRL.START` with a base outside the window latches `STATUS.ERROR` with
+nothing queued, `C` stays the poison, and `grx_npu_drain()` reports
+`GRX_E_DEVICE`. A legal `submit()` afterwards clears `ERROR` and
+completes, as the RTL's `CTRL` write does.
 
 ## U1–U6: the UART carrier
 
@@ -151,8 +168,8 @@ so only a narrower firmware than its own descriptor can produce it.
 
 Not here yet, by design:
 
-- **A2, A5–A8, A10**: correctness sweep, bounds, error path,
-  reset/recovery, throughput baseline, hardware.
+- **A2, A7, A8, A10**: correctness sweep, reset/recovery, throughput
+  baseline, hardware.
 - **A2 transport**: MMIO/UIO for an FPGA SoC or a later part. The seam is
   shaped for it; the carrier is not written.
 - **D6, grxcp integration**: injectable read/write hooks, property

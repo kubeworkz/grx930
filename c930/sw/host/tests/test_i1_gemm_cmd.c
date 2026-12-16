@@ -6,8 +6,14 @@
 //   I2  one completion  one 'G' via submit; seq +1, DONE not ERROR, counters
 //                       non-zero, and C is A x B
 //   I3  batch           a raw 'Q' count=8; seq +8, QUEUE_STAT == 0, C is A x B
-//   I4  refusal         a 'G' with M=0; seq unchanged, ERROR set, next 'G'
-//                       completes
+//                       (a start zeroes kt_reg and acc[], so each GEMM writes
+//                       over the last), and a 'Q' with M=9, K=17 or count=0
+//                       is refused before the FIFO: a bare 'E' with seq,
+//                       STATUS and C unchanged
+//   I4  refusal         a 'G' with M=0 (raw: "ERR_DIM" + 'E'); seq and
+//                       STATUS untouched, next 'G' completes
+//   I5  failure         a raw 'G' the engine cannot run: a bare 'E', seq
+//                       unchanged, STATUS.ERROR published, C untouched
 //
 // The peer is tests/uart_fw_sim.c, which answers 'G' and 'Q' as
 // sw/firmware/uart_gemm_test.c does -- it programs the fixed A/B/C buffers,
@@ -75,12 +81,12 @@ typedef struct {
     uart_fw fw;
 } model;
 
-static int model_start(model *m)
+static int model_start(model *m, uart_fw_mode mode)
 {
     memset(m, 0, sizeof *m);
     m->raw = -1;
 
-    if (uart_fw_spawn(&m->fw, m->path, sizeof m->path, UART_FW_NORMAL) != 0) {
+    if (uart_fw_spawn(&m->fw, m->path, sizeof m->path, mode) != 0) {
         check("the pty firmware simulator starts", 0);
         return 0;
     }
@@ -206,6 +212,47 @@ static int page_read(grx_npu *n, uint32_t page[GRX_COMP_WORDS])
                             (uint32_t)sizeof(uint32_t) * GRX_COMP_WORDS) == GRX_OK;
 }
 
+// A 'Q' the carrier must refuse: a bare 'E' before any dispatch, so the page's
+// seq and STATUS and the batch's C are all as they were.
+static void refuse_q(model *m, uint8_t mm, uint8_t nn, uint16_t k,
+                     uint8_t count, const char *what, const int32_t *want)
+{
+    uint32_t page[GRX_COMP_WORDS], seq0, status0;
+    int32_t got[4];
+    uint8_t cmd[7], reply;
+    char label[128];
+
+    check("I3: the page reads before a refusal", page_read(m->n, page));
+    seq0    = page[GRX_COMP_W_SEQ];
+    status0 = page[GRX_COMP_W_STATUS];
+
+    cmd[0] = 'Q';
+    cmd[1] = (uint8_t)NPU_PREC_INT8;
+    cmd[2] = mm;
+    cmd[3] = nn;
+    cmd[4] = (uint8_t)(k & 0xFFu);
+    cmd[5] = (uint8_t)(k >> 8);
+    cmd[6] = count;
+
+    snprintf(label, sizeof label, "I3: %s is refused with a bare 'E'", what);
+    check(label, raw_write(m->raw, cmd, sizeof cmd) &&
+                 raw_read(m->raw, &reply, 1) && reply == 'E');
+
+    check("I3: the page reads after the refusal", page_read(m->n, page));
+    snprintf(label, sizeof label, "I3: %s leaves seq unchanged", what);
+    check(label, page[GRX_COMP_W_SEQ] == seq0);
+    snprintf(label, sizeof label, "I3: %s leaves QUEUE_STAT zero", what);
+    check(label, page[GRX_COMP_W_QUEUE] == 0u);
+    snprintf(label, sizeof label, "I3: %s does not latch STATUS.ERROR", what);
+    check(label, page[GRX_COMP_W_STATUS] == status0);
+
+    memset(got, 0, sizeof got);
+    check_status("I3: C reads after a refusal",
+                 grx_npu_download(m->n, F0_C_ADDR, got, sizeof got), GRX_OK);
+    snprintf(label, sizeof label, "I3: %s leaves C untouched", what);
+    check(label, memcmp(want, got, sizeof got) == 0);
+}
+
 // ---- I2, I3 and I4 on one firmware ----------------------------------------
 
 int main(void)
@@ -213,14 +260,14 @@ int main(void)
     model m;
     int32_t want[4], got[4];
     uint32_t page[GRX_COMP_WORDS];
-    uint32_t seq0;
+    uint32_t seq0, status0;
     grx_npu_gemm g;
 
     printf("I2-I4: the 'G'/'Q' command path over the UART carrier\n");
 
     reference(want);
 
-    if (!model_start(&m))
+    if (!model_start(&m, UART_FW_NORMAL))
         return 1;
 
     check_status("I2: enumerate over UART",
@@ -295,19 +342,70 @@ int main(void)
     memset(got, 0, sizeof got);
     check_status("I3: C reads back from the F0 buffer",
                  grx_npu_download(m.n, F0_C_ADDR, got, sizeof got), GRX_OK);
-    check("I3: C is A x B", memcmp(want, got, sizeof want) == 0);
+    // Each queued GEMM writes its own C (c930_npu_core.sv S_WRITE:
+    // C[m][nt] <- acc[]), so count=8 identical GEMMs leave A x B, not
+    // 8 * (A x B).  A start zeroes kt_reg and acc[] (S_IDLE), and S_WLOAD
+    // zeroes acc[] again at kt_reg == 0, so no command restores C and the
+    // core accumulates only inside one GEMM, across K tiles (S_ACCLD).
+    check("I3: C is A x B, each GEMM writing over the last",
+          memcmp(want, got, sizeof want) == 0);
+
+    // ---- A refused 'Q' must not touch the batch's C ------------------------
+
+    // The firmware refuses these before the FIFO (uart_gemm_test.c
+    // handle_queue): M or K past the descriptor's limits, and count 0.  Since
+    // nothing dispatches, neither seq nor STATUS moves and C is left alone.
+    refuse_q(&m, 9u, 2u, 3u, 1u, "a 'Q' with M past the limit", want);
+    refuse_q(&m, 2u, 2u, 17u, 1u, "a 'Q' with K past sixteen", want);
+    refuse_q(&m, 2u, 2u, 3u, 0u, "a 'Q' with count zero", want);
 
     // ---- I4: a refused start is not a completion --------------------------
 
-    seq0 = page[GRX_COMP_W_SEQ];
+    check("I4: the page reads before the refusal", page_read(m.n, page));
+    seq0    = page[GRX_COMP_W_SEQ];
+    status0 = page[GRX_COMP_W_STATUS];
 
     check_status("I4: a 'G' with M=0 is refused as GRX_E_ARG",
                  m.t->gemm(m.t, NPU_PREC_INT8, 0u, 2u, 3u), GRX_E_ARG);
 
     check("I4: the page reads after the refusal", page_read(m.n, page));
     check("I4: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);
-    check("I4: STATUS.ERROR is set",
-          (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
+    check("I4: STATUS is untouched, as handle_gemm leaves it",
+          page[GRX_COMP_W_STATUS] == status0);
+
+    // A raw 'G' with M=0 asserts the refusal's bytes.  The driver sends
+    // the same frame (it checks only the byte widths) but drains the reply
+    // without comparing it, so only this frame checks "ERR_DIM" + 'E'.
+    {
+        uint8_t cmd[5], reply[8];
+        const uint8_t text[8] = { 'E', 'R', 'R', '_', 'D', 'I', 'M', 'E' };
+        int32_t got[4];
+
+        cmd[0] = 'G';
+        cmd[1] = (uint8_t)NPU_PREC_INT8;
+        cmd[2] = 0u;    // M
+        cmd[3] = 2u;    // N
+        cmd[4] = 3u;    // K
+
+        check("I4: the raw 'G' frame is written",
+              raw_write(m.raw, cmd, sizeof cmd));
+        check("I4: a raw 'G' with M=0 gets \"ERR_DIM\" + 'E'",
+              raw_read(m.raw, reply, sizeof reply) &&
+              memcmp(reply, text, sizeof text) == 0);
+
+        check("I4: the page reads after the raw 'G'", page_read(m.n, page));
+        check("I4: the raw 'G' leaves seq unchanged",
+              page[GRX_COMP_W_SEQ] == seq0);
+        check("I4: the raw 'G' leaves STATUS untouched",
+              page[GRX_COMP_W_STATUS] == status0);
+
+        memset(got, 0, sizeof got);
+        check_status("I4: C reads after the raw 'G'",
+                     grx_npu_download(m.n, F0_C_ADDR, got, sizeof got),
+                     GRX_OK);
+        check("I4: the raw 'G' leaves C untouched",
+              memcmp(want, got, sizeof got) == 0);
+    }
 
     check_status("I4: the next valid 'G' completes",
                  grx_npu_submit(m.n, &g), GRX_OK);
@@ -316,6 +414,51 @@ int main(void)
     check("I4: and STATUS is DONE without ERROR",
           (page[GRX_COMP_W_STATUS] & STATUS_DONE) != 0u &&
           (page[GRX_COMP_W_STATUS] & STATUS_ERROR) == 0u);
+
+    model_stop(&m);
+
+    // ---- I5: a failed GEMM -------------------------------------------------
+
+    // A GEMM the engine cannot complete makes the firmware publish
+    // STATUS.ERROR and reply with a bare 'E' (handle_gemm after a failed
+    // completion).  Only a raw frame sees both, since the driver turns the
+    // error into a status.  The injected fault lands before the compute, so
+    // C is left as it was.
+    if (!model_start(&m, UART_FW_FAULT_GEMM)) {
+        printf("\n%d checks, %d failed\n", checks, failures);
+        return failures ? 1 : 0;
+    }
+
+    check("I5: the page reads", page_read(m.n, page));
+    seq0 = page[GRX_COMP_W_SEQ];
+
+    {
+        uint8_t cmd[5], reply;
+        const int32_t zero[4] = { 0, 0, 0, 0 };
+        int32_t got[4];
+
+        cmd[0] = 'G';
+        cmd[1] = (uint8_t)NPU_PREC_INT8;
+        cmd[2] = 2u;    // M
+        cmd[3] = 2u;    // N
+        cmd[4] = 3u;    // K
+
+        check("I5: the raw 'G' frame is written",
+              raw_write(m.raw, cmd, sizeof cmd));
+        check("I5: a failed GEMM replies with a bare 'E'",
+              raw_read(m.raw, &reply, 1) && reply == 'E');
+
+        check("I5: the page reads after the failure", page_read(m.n, page));
+        check("I5: seq is unchanged", page[GRX_COMP_W_SEQ] == seq0);
+        check("I5: STATUS.ERROR is published",
+              (page[GRX_COMP_W_STATUS] & STATUS_ERROR) != 0u);
+
+        memset(got, 0, sizeof got);
+        check_status("I5: C reads after the failure",
+                     grx_npu_download(m.n, GRX_GEMM_C_ADDR, got,
+                                      sizeof got), GRX_OK);
+        check("I5: and C is untouched", memcmp(zero, got, sizeof got) == 0);
+    }
 
     model_stop(&m);
 

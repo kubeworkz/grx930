@@ -43,8 +43,9 @@ if [ -z "$XILINXD_LICENSE_FILE" ]; then
         echo "ERROR: no Xilinx.lic found. Generate a free Vivado WebPACK license at"
         echo "  https://www.xilinx.com/getlicense"
         echo "  Node-locked, hostids (space-separated):"
-        echo "    cc47401e3df6 00155dc5acf9 268ca7d9ffd8"
-        echo "  (Windows physical MAC + WSL eth0 + WSL docker0, so it works in WSL)"
+        echo "    cc47401e3df6 00155d561f89 268ca7d9ffd8"
+        echo "  (Windows physical MAC + the WSL eth0 MAC the active licence names"
+        echo "   + WSL docker0, so it works in WSL)"
         echo "  Save it to ~/.Xilinx/Xilinx.lic (WSL home), then relaunch."
     } > /tmp/vivado_impl.log
     exit 1
