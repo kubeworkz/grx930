@@ -1,0 +1,121 @@
+// c930_soc_axi_verilator.sv -- Verilator harness top for the full SoC with an
+// external DDR AXI4 master port. The SoC DDR traffic leaves on m_ddr_* instead
+// of the internal c930_ddr model, so a C++ testbench can attach a TLM memory.
+module c930_soc_axi_verilator #(
+  parameter int NUM_ROWS     = 4,
+  parameter int NUM_COLS     = 4,
+  parameter int MAX_M        = 8,
+  parameter int MAX_K        = 16,
+  parameter int MAX_N        = 12,
+  parameter int L2_NUM_SETS  = 512,
+  parameter int L2_NUM_WAYS  = 4,
+  parameter bit ENABLE_NPU1  = 1
+) (
+  input  logic i_clk,
+  input  logic i_rst_n,
+
+  // ---- NPU0 status ----
+  output logic o_npu_busy,
+  output logic o_npu_done,
+  output logic o_npu_error,
+  output logic o_npu_irq,
+
+  // ---- UART ----
+  input  logic i_uart_rxd,
+  output logic o_uart_txd,
+
+  // ---- External DDR AXI4 master ----
+  output logic [3:0]   m_ddr_awid,
+  output logic [63:0]  m_ddr_awaddr,
+  output logic [7:0]   m_ddr_awlen,
+  output logic [2:0]   m_ddr_awsize,
+  output logic [1:0]   m_ddr_awburst,
+  output logic         m_ddr_awvalid,
+  input  logic         m_ddr_awready,
+  output logic [63:0]  m_ddr_wdata,
+  output logic [7:0]   m_ddr_wstrb,
+  output logic         m_ddr_wlast,
+  output logic         m_ddr_wvalid,
+  input  logic         m_ddr_wready,
+  input  logic [3:0]   m_ddr_bid,
+  input  logic [1:0]   m_ddr_bresp,
+  input  logic         m_ddr_bvalid,
+  output logic         m_ddr_bready,
+  output logic [3:0]   m_ddr_arid,
+  output logic [63:0]  m_ddr_araddr,
+  output logic [7:0]   m_ddr_arlen,
+  output logic [2:0]   m_ddr_arsize,
+  output logic [1:0]   m_ddr_arburst,
+  output logic         m_ddr_arvalid,
+  input  logic         m_ddr_arready,
+  input  logic [3:0]   m_ddr_rid,
+  input  logic [63:0]  m_ddr_rdata,
+  input  logic [1:0]   m_ddr_rresp,
+  input  logic         m_ddr_rlast,
+  input  logic         m_ddr_rvalid,
+  output logic         m_ddr_rready
+);
+
+  c930_soc_top #(
+    .NUM_ROWS   (NUM_ROWS),
+    .NUM_COLS   (NUM_COLS),
+    .MAX_M      (MAX_M),
+    .MAX_K      (MAX_K),
+    .MAX_N      (MAX_N),
+    .MEM_BYTES  (65536),
+    .CLK_DIV    (1),
+    .L2_NUM_SETS(L2_NUM_SETS),
+    .L2_NUM_WAYS(L2_NUM_WAYS),
+    .ENABLE_NPU1(ENABLE_NPU1),
+    .EXTERNAL_DDR(1)
+  ) u_soc (
+    .i_clk         (i_clk),
+    .i_rst_n       (i_rst_n),
+    .o_npu_busy    (o_npu_busy),
+    .o_npu_done    (o_npu_done),
+    .o_npu_error   (o_npu_error),
+    .o_npu_irq     (o_npu_irq),
+    .o_npu1_busy   (),
+    .o_npu1_done   (),
+    .o_npu1_error  (),
+    .o_npu1_irq    (),
+    .o_uart_txd    (o_uart_txd),
+    .i_uart_rxd    (i_uart_rxd),
+    .i_tb_wr_en    (1'b0),
+    .i_tb_wr_addr  (32'b0),
+    .i_tb_wr_data  (8'b0),
+    .i_tb_rd_addr  (32'b0),
+    .o_tb_rd_data  (),
+
+    .m_ddr_awid    (m_ddr_awid),
+    .m_ddr_awaddr  (m_ddr_awaddr),
+    .m_ddr_awlen   (m_ddr_awlen),
+    .m_ddr_awsize  (m_ddr_awsize),
+    .m_ddr_awburst (m_ddr_awburst),
+    .m_ddr_awvalid (m_ddr_awvalid),
+    .m_ddr_awready (m_ddr_awready),
+    .m_ddr_wdata   (m_ddr_wdata),
+    .m_ddr_wstrb   (m_ddr_wstrb),
+    .m_ddr_wlast   (m_ddr_wlast),
+    .m_ddr_wvalid  (m_ddr_wvalid),
+    .m_ddr_wready  (m_ddr_wready),
+    .m_ddr_bid     (m_ddr_bid),
+    .m_ddr_bresp   (m_ddr_bresp),
+    .m_ddr_bvalid  (m_ddr_bvalid),
+    .m_ddr_bready  (m_ddr_bready),
+    .m_ddr_arid    (m_ddr_arid),
+    .m_ddr_araddr  (m_ddr_araddr),
+    .m_ddr_arlen   (m_ddr_arlen),
+    .m_ddr_arsize  (m_ddr_arsize),
+    .m_ddr_arburst (m_ddr_arburst),
+    .m_ddr_arvalid (m_ddr_arvalid),
+    .m_ddr_arready (m_ddr_arready),
+    .m_ddr_rid     (m_ddr_rid),
+    .m_ddr_rdata   (m_ddr_rdata),
+    .m_ddr_rresp   (m_ddr_rresp),
+    .m_ddr_rlast   (m_ddr_rlast),
+    .m_ddr_rvalid  (m_ddr_rvalid),
+    .m_ddr_rready  (m_ddr_rready)
+  );
+
+endmodule

@@ -1,0 +1,210 @@
+# AXI-to-TLM bridge (DDR5 work branch)
+
+`AxiTlmBridge` connects the GRX930 AXI4 64-bit slave port to the DRAMSys
+TLM-2.0 non-blocking target socket. It is a pin-level SystemC test bridge, not
+synthesizable RTL. The full SoC Verilator model can drive this bridge through
+an external DDR AXI4 master port.
+
+## Current scope
+
+- INCR bursts with 8-byte beats (`SIZE=3`) on the 64-bit AXI bus, from 1 to
+  256 beats. The start address can be unaligned to 64 bytes or to the 8-byte
+  beat size. Bytes map contiguously from the exact start address, matching
+  `c930_ddr` and the NPU DMA.
+- Each burst is split into the 64-byte aligned lines it touches. Each line
+  maps to one 64-byte DRAMSys TLM transaction.
+  - A read fetches every touched line and then streams the AXI R beats from
+    the line buffers.
+  - A write buffers the whole burst, then sends one 64-byte TLM write for each
+    touched line. `WSTRB` becomes the TLM byte enable mask, so bytes outside
+    the burst or masked by `WSTRB` keep their previous data. Partial strobes,
+    including a partial last beat, are supported.
+- Up to 4 outstanding reads and 4 writes. `ARREADY` and `AWREADY` go low when
+  the slots are full.
+- Write data is accepted after the matching AW. `WSTRB` becomes the TLM byte
+  enable mask, including partial strobes.
+- Each TLM request finishes its `END_REQ` handshake before the bridge sends the
+  next request. Responses overlap.
+- All TLM chunks of one burst must complete before that burst returns its R or
+  B response.
+- Responses are matched by AXI ID. Different IDs can complete out of order.
+  Same-ID responses stay in request order.
+- R and B outputs stay stable while `RREADY` or `BREADY` is low.
+- Unsupported beat sizes or burst types get `SLVERR`.
+
+## SoC wiring
+
+- `c930/rtl/c930_soc_top.sv` has a new `EXTERNAL_DDR` parameter (default 0)
+  and external DDR AXI4 master pins `m_ddr_*`:
+  - `EXTERNAL_DDR=0` keeps the existing internal `c930_ddr` model and ties the
+    external master outputs to zero.
+  - `EXTERNAL_DDR=1` routes the SoC DDR master port (from the L2 or L2 bypass
+    path) to `m_ddr_*` and feeds the `m_ddr_*` slave responses back into the
+    SoC. The internal `u_ddr` instance stays in place with its AXI slave tied
+    off, so existing hierarchical testbench references to `u_ddr.mem` keep
+    working.
+- `c930/sim/c930_soc_axi_verilator.sv` is the Verilator wrapper. It instantiates
+  `c930_soc_top` with `EXTERNAL_DDR=1` and exposes the DDR AXI master, UART,
+  and NPU0 status pins.
+- `c930/rtl/c930_l2.sv` has two AXI master fixes needed by the bridge:
+  - It drops `AWVALID` after the AW handshake instead of holding it while the
+    write data is forwarded.
+  - It waits for the downstream DDR `B` response before returning `BVALID` to
+    the upstream master. Without this wait, a write completes in the SoC
+    before DRAMSys returns `B`, and the next write can start while the bridge
+    still holds the previous `B`.
+  - The per-transaction AW/B handshake flags clear when a new L2 write starts.
+
+## SoC-level smoke test
+
+`tb_soc_dramsys.cpp` runs the Verilator SoC and `AxiTlmBridge` as SystemC
+modules against the public DDR4 DRAMSys config:
+
+- The Verilator top is clocked at 100 MHz (10 ns per cycle). The bridge is
+  stepped on each rising edge and SystemC time advances between edges so
+  DRAMSys TLM callbacks can run.
+- Firmware is loaded at address 0 in DRAMSys backing store. The CPU boots
+  through the SoC fabric, fetches its code (32-byte cache-line reads), and
+  drives the selected test.
+- `MODE=cpu` (default) runs the CPU DDR smoke firmware. It loads eight 64-bit
+  input words at `0x9000`, writes XORed copies to `0x8800`, does byte and word
+  stores at `0x8F40`/`0x8F48` to exercise partial `WSTRB`, then writes a
+  checksum and PASS marker at `0x8F00`. The harness checks the DRAMSys backing
+  store for the output words, checksum, PASS marker, and untouched bytes
+  around the partial stores.
+- `MODE=npu` runs the NPU GEMM smoke firmware. The NPU computes a `3x3x12`
+  INT8 GEMM with A at `0xA000`, B at `0xA030`, and C at `0xA078`. The harness
+  preloads A and B in DRAMSys backing memory, computes the reference C matrix
+  on the CPU side, and fills the rest of the 256-byte region with sentinel
+  bytes. Firmware programs the NPU CSRs, starts the NPU, polls `STATUS`, and
+  writes `NPUG`/`PASS` (or `NPUG`/`FAIL`) at `0x8F00`.
+  - The NPU DMA patterns in this mode include:
+    - 2-beat A-row prefetch reads, including unaligned addresses `0xA00C` and
+      `0xA018`.
+    - A non-power-of-two 5-beat B read at `0xA030` that crosses a 64-byte line
+      boundary.
+    - A non-power-of-two 5-beat C write at `0xA078` that crosses a 64-byte
+      line boundary and ends with `WSTRB=0x0F`.
+  - The harness checks the NPU result bytes against the reference, checks that
+    the rest of the region is unchanged (including A/B and bytes around C),
+    checks the NPU status/error bits and PASS marker, and checks that the AXI
+    monitor observed the unaligned A reads, the 5-beat B read, the 5-beat C
+    write, the line-crossing reads/writes, the partial last write beat, and
+    only OKAY responses.
+- Both modes check that AXI AR/R/AW/W/B handshakes happened, all responses
+  were OKAY, and the bridge reported no internal error.
+
+The public DRAMSys repository has no DDR5 memspec. DDR5 needs the licensed
+DRAMSys extensions. The bridge tests and the SoC smoke tests use DDR4 so they
+can run without that license.
+
+## Files
+
+- `axi_tlm_bridge.h`, `axi_tlm_bridge.cpp`: the bridge.
+- `tb_axi_tlm_bridge.cpp`: bridge-level SystemC test.
+- `tb_soc_dramsys.cpp`: SoC-level SystemC/Verilator/DRAMSys smoke harness.
+- `firmware/soc_ddr_smoke.S`, `firmware/soc_ddr_smoke.hex`: CPU smoke test
+  firmware source and byte-addressed Verilog hex image.
+- `firmware/soc_npu_gemm_smoke.S`, `firmware/soc_npu_gemm_smoke.hex`: NPU GEMM
+  smoke test firmware source and byte-addressed Verilog hex image.
+- `firmware/bin2hex.py`: converts a raw firmware binary to the byte-addressed
+  hex format used by the smoke harness.
+- `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
+- `run_soc_smoke.sh`: builds and runs the SoC-level smoke test in WSL.
+- `configs/ddr4-bridge-smoke.json`: test config.
+- `configs/JEDEC_4Gb_DDR4-1866_8bit_A.json`,
+  `configs/am_ddr4_8x4Gbx8_dimm_p1KB_brc.json`,
+  `configs/fr_fcfs.json`: unmodified public DRAMSys v5.7.0 DDR4 config files.
+
+## Bridge test
+
+The test sends five 64-byte writes and reads them back. It also runs 32-byte
+cache-line and 8-byte single-beat tests with partial strobes, plus split-burst
+tests over multiple 64-byte lines. It checks:
+
+- 64-byte write bursts and read bursts, with data comparison.
+- 32-byte writes and reads for both halves of a 64-byte line.
+- 8-byte writes and reads at several offsets inside a 64-byte line.
+- Partial `WSTRB` on 32-byte, 8-byte, and 64-byte writes, verified by reading
+  back the whole 64-byte line and checking that strobe-disabled bytes did not
+  change. Printed as `size_and_strobe_tests=PASS`.
+- Split bursts: 5-beat read/write crossing a 64-byte boundary, 3-beat
+  unaligned-to-8-byte read/write crossing a boundary, 12-beat and 17-beat
+  multi-line accesses, a 32-beat four-line write/read, and partial strobes on
+  split writes. Printed as `split_burst_tests=PASS`.
+- Concurrent multi-line split reads: four outstanding bursts fill all read
+  slots. Three bursts have different IDs and one is a same-ID pair. The test
+  checks chunk assembly data, no R-beat interleaving, RLAST, same-ID issue
+  order, and out-of-order completion across different IDs. Printed as
+  `concurrent_split_order_tests=PASS`.
+- Concurrent multi-line split writes: four outstanding bursts fill all write
+  slots. Three bursts have different IDs and one is a same-ID pair. The test
+  sends all W data before draining B, checks split write data and untouched
+  bytes by readback, checks different-ID out-of-order completion, and checks
+  that the same-ID pair does not let the fast newer burst's B response pass
+  the slow older burst. Printed as `concurrent_split_write_tests=PASS`.
+- RREADY backpressure, with stable R data while stalled.
+- BREADY backpressure, with stable B response while stalled.
+- WVALID gaps between and inside write bursts.
+- ARREADY and AWREADY backpressure when the four slots are full.
+- Out-of-order read completion (`read_completion_order=3,0,1,2,4`),
+  verified against the public DDR4 config.
+
+The test uses a 1 ns AXI clock so the four reads reach DRAMSys before the first
+precharge decision. With this config, the row-hit read then completes before
+older reads. A slower clock can make DRAMSys finish all reads in order for this
+sequence.
+
+## Run in WSL
+
+DRAMSys 5.7.0 must be built first as a shared library:
+
+```sh
+cd /path/to/DRAMSys
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DDRAMSYS_BUILD_CLI=OFF -DDRAMSYS_USE_EXTENSIONS=OFF
+cmake --build build -j2
+```
+
+Run the bridge test:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh
+```
+
+The script prints `[tb] PASS` and exits 0 when all checks pass. Use
+`BUILD_DIR=/tmp/grx930-bridge-build` to keep the binary out of the worktree.
+
+Run the SoC smoke test (CPU mode is the default, NPU mode uses `MODE=npu`):
+
+```sh
+cd /path/to/grx930/c930
+VERILATOR_BIN=/path/to/verilator/bin/verilator_bin.exe \
+VERILATOR_INC=/path/to/verilator/share/verilator/include \
+DRAMSYS_ROOT="$HOME/DRAMSys" \
+MODE=npu bash sim/dramsys/run_soc_smoke.sh
+```
+
+`VERILATOR_BIN` can also be a native Linux `verilator`. If it is the Windows
+`verilator_bin.exe`, run the script from WSL and keep `BUILD_DIR` on a drive
+visible to Windows (the default `c930/build/soc_dramsys_smoke` is). The script
+prints `[soc-smoke] PASS` and exits 0 when the smoke test passes. Set
+`SOC_SMOKE_DEBUG=1` to print each AXI handshake. The build and the DRAMSys
+`.tdb` file stay under `c930/build/soc_dramsys_smoke/`, which is ignored by
+git.
+
+Regenerate the firmware hex images with the xPack RISC-V toolchain:
+
+```sh
+cd /path/to/grx930/c930
+TC=toolchain/xpack-riscv-none-elf-gcc-15.2.0-1/bin
+for name in soc_ddr_smoke soc_npu_gemm_smoke; do
+  $TC/riscv-none-elf-gcc -march=rv64imac -mabi=lp64 -nostdlib -nostartfiles \
+    -Wl,-Ttext=0x0 -Wl,--build-id=none \
+    -o /tmp/$name.elf sim/dramsys/firmware/$name.S
+  $TC/riscv-none-elf-objcopy -O binary /tmp/$name.elf /tmp/$name.bin
+  python3 sim/dramsys/firmware/bin2hex.py /tmp/$name.bin \
+    sim/dramsys/firmware/$name.hex
+done
+```

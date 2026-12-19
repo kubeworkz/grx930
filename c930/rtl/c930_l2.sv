@@ -687,6 +687,7 @@ module c930_l2
   logic [INV_PORTS-1:0]   wr_inv_mask;
   logic [7:0]             wr_entry;
   logic                   aw_ok;         // AW accepted by the DDR side
+  logic                   wr_b_ok;       // B response received from the DDR side
 
   // Multi-line invalidate walk.  A single write burst can span many 32-byte
   // lines, and EVERY line it overwrites must have its L1 sharers invalidated
@@ -718,6 +719,7 @@ module c930_l2
       wr_inv_mask <= '0;
       wr_entry  <= '0;
       aw_ok     <= 1'b0;
+      wr_b_ok   <= 1'b0;
       wr_nlines   <= 8'd1;
       wr_line_idx <= 8'd0;
       wr_cur_line <= '0;
@@ -749,6 +751,8 @@ module c930_l2
             wr_nlines   <= wr_nlines_c;
             wr_line_idx <= 8'd0;
             wr_cur_line <= {s_awaddr[ADDR_WIDTH-1:OFF_BITS], {OFF_BITS{1'b0}}};
+            aw_ok       <= 1'b0;
+            wr_b_ok     <= 1'b0;
             wr_state    <= WR_LOOKUP;
           end
         end
@@ -799,13 +803,17 @@ module c930_l2
           // complete on different cycles in general, so requiring both in
           // one cycle would deadlock.
           if (m_awvalid && m_awready) aw_ok <= 1'b1;
-          if (aw_ok && s_wvalid && s_wready && s_wlast)
+          if (aw_ok && s_wvalid && s_wready && s_wlast) begin
             wr_state <= WR_B;
+            wr_b_ok  <= 1'b0;
+          end
         end
 
         WR_B: begin
-          if (s_bvalid && s_bready) begin
+          if (m_bvalid && m_bready) wr_b_ok <= 1'b1;
+          if (wr_b_ok && s_bvalid && s_bready) begin
             wr_log_done[wr_entry] <= 1'b1;
+            wr_b_ok  <= 1'b0;
             wr_state <= WR_IDLE;
           end
         end
@@ -839,12 +847,14 @@ module c930_l2
       // awready independent of s_awvalid (see read channel note).
       WR_IDLE: s_awready = !wr_log_full;
       WR_FWD: begin
-        m_awvalid = 1'b1;
+        // Some slaves keep AWREADY high while they wait for W data, so
+        // drop AWVALID as soon as the AW handshake completes.
+        m_awvalid = !aw_ok;
         m_wvalid  = s_wvalid;
         s_wready  = m_wready;
       end
       WR_B: begin
-        s_bvalid = 1'b1;
+        s_bvalid = wr_b_ok;
         m_bready = 1'b1;
       end
       default: ;

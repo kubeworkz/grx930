@@ -1,0 +1,20 @@
+{
+    "simulation": {
+        "addressmapping": "am_ddr4_8x4Gbx8_dimm_p1KB_brc.json",
+        "mcconfig": "fr_fcfs.json",
+        "memspec": "JEDEC_4Gb_DDR4-1866_8bit_A.json",
+        "simconfig": {
+            "AddressOffset": 0,
+            "DatabaseRecording": false,
+            "Debug": false,
+            "EnableWindowing": false,
+            "PowerAnalysis": false,
+            "SimulationName": "ddr4-bridge-smoke",
+            "SimulationProgressBar": false,
+            "StoreMode": "Store",
+            "ThermalSimulation": false,
+            "WindowSize": 1000
+        },
+        "simulationid": "ddr4-bridge-smoke"
+    }
+}

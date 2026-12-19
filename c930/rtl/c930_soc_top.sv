@@ -64,6 +64,9 @@ module c930_soc_top
   // Debug: bypass the L2 (crossbar S1 -> DDR directly).  For isolating
   // boot hangs; normal operation leaves this 0.
   parameter bit BYPASS_L2 = 0,
+  // Route the SoC DDR AXI master port to the external m_ddr_* pins instead
+  // of the internal c930_ddr model.
+  parameter bit EXTERNAL_DDR = 0,
   parameter     DDR_INIT_FILE = "",  // optional hex preload for DDR (testbench use)
   parameter     BOOT_INIT_FILE = "sw/boot.hex"  // boot ROM firmware hex
 )
@@ -94,7 +97,38 @@ module c930_soc_top
 
   // ---- DDR testbench readback port (simulation/debug only) ----
   input  logic [31:0] i_tb_rd_addr,
-  output logic [7:0]  o_tb_rd_data
+  output logic [7:0]  o_tb_rd_data,
+
+  // ---- External DDR AXI4 master (used when EXTERNAL_DDR=1) ----
+  output logic [3:0]   m_ddr_awid,
+  output logic [63:0]  m_ddr_awaddr,
+  output logic [7:0]   m_ddr_awlen,
+  output logic [2:0]   m_ddr_awsize,
+  output logic [1:0]   m_ddr_awburst,
+  output logic         m_ddr_awvalid,
+  input  logic         m_ddr_awready,
+  output logic [63:0]  m_ddr_wdata,
+  output logic [7:0]   m_ddr_wstrb,
+  output logic         m_ddr_wlast,
+  output logic         m_ddr_wvalid,
+  input  logic         m_ddr_wready,
+  input  logic [3:0]   m_ddr_bid,
+  input  logic [1:0]   m_ddr_bresp,
+  input  logic         m_ddr_bvalid,
+  output logic         m_ddr_bready,
+  output logic [3:0]   m_ddr_arid,
+  output logic [63:0]  m_ddr_araddr,
+  output logic [7:0]   m_ddr_arlen,
+  output logic [2:0]   m_ddr_arsize,
+  output logic [1:0]   m_ddr_arburst,
+  output logic         m_ddr_arvalid,
+  input  logic         m_ddr_arready,
+  input  logic [3:0]   m_ddr_rid,
+  input  logic [63:0]  m_ddr_rdata,
+  input  logic [1:0]   m_ddr_rresp,
+  input  logic         m_ddr_rlast,
+  input  logic         m_ddr_rvalid,
+  output logic         m_ddr_rready
 );
 
   // MB: resident weight banks.  ceil(MAX_N/NUM_COLS) * ceil(MAX_K/NUM_ROWS)
@@ -1441,7 +1475,24 @@ module c930_soc_top
   // ports + AXI4 slave). For the crossbar integration, we connect it via
   // the AXI4 slave port only. The cache-line ports are unused (the cache
   // adapters now route through the crossbar).
+  //
+  // The internal model stays instantiated when EXTERNAL_DDR is set, with its
+  // AXI slave tied off, so hierarchical testbench references to u_ddr.mem
+  // keep working. The SoC DDR master then uses the external m_ddr_* pins.
   // =========================================================================
+  logic [3:0]   int_ddr_bid;
+  logic [1:0]   int_ddr_bresp;
+  logic         int_ddr_bvalid;
+  logic [3:0]   int_ddr_rid;
+  logic [63:0]  int_ddr_rdata;
+  logic [1:0]   int_ddr_rresp;
+  logic         int_ddr_rlast;
+  logic         int_ddr_rvalid;
+  logic         int_ddr_awready;
+  logic         int_ddr_wready;
+  logic         int_ddr_arready;
+  logic [7:0]   int_tb_rd_data;
+
   c930_ddr #(
     .MEM_BYTES         (MEM_BYTES),
     .ADDR_WIDTH        (64),
@@ -1469,35 +1520,101 @@ module c930_soc_top
     .o_dcache_wr_done  (),
 
     // Testbench preload/readback ports (active when driven by testbench)
-    .i_tb_wr_en   (i_tb_wr_en),
-    .i_tb_wr_addr  (i_tb_wr_addr),
-    .i_tb_wr_data  (i_tb_wr_data),
-    .i_tb_rd_addr (i_tb_rd_addr),
-    .o_tb_rd_data (o_tb_rd_data),
+    .i_tb_wr_en   (EXTERNAL_DDR ? 1'b0  : i_tb_wr_en),
+    .i_tb_wr_addr  (EXTERNAL_DDR ? 32'b0 : i_tb_wr_addr),
+    .i_tb_wr_data  (EXTERNAL_DDR ? 8'b0  : i_tb_wr_data),
+    .i_tb_rd_addr (EXTERNAL_DDR ? 32'b0 : i_tb_rd_addr),
+    .o_tb_rd_data (int_tb_rd_data),
 
     // AXI4 slave (from crossbar S1)
-    .s_axi_araddr      (ddr_araddr),
-    .s_axi_arlen       (ddr_arlen),
-    .s_axi_arvalid     (ddr_arvalid),
-    .s_axi_arready     (ddr_arready),
-    .s_axi_rdata       (ddr_rdata),
-    .s_axi_rresp       (ddr_rresp),
-    .s_axi_rlast       (ddr_rlast),
-    .s_axi_rvalid      (ddr_rvalid),
-    .s_axi_rready      (ddr_rready),
-    .s_axi_awaddr      (ddr_awaddr),
-    .s_axi_awlen       (ddr_awlen),
-    .s_axi_awvalid     (ddr_awvalid),
-    .s_axi_awready     (ddr_awready),
-    .s_axi_wdata       (ddr_wdata),
-    .s_axi_wstrb       (ddr_wstrb),
-    .s_axi_wlast       (ddr_wlast),
-    .s_axi_wvalid      (ddr_wvalid),
-    .s_axi_wready      (ddr_wready),
-    .s_axi_bresp       (ddr_bresp),
-    .s_axi_bvalid      (ddr_bvalid),
-    .s_axi_bready      (ddr_bready)
+    .s_axi_araddr      (EXTERNAL_DDR ? 64'b0 : ddr_araddr),
+    .s_axi_arlen       (EXTERNAL_DDR ? 8'b0  : ddr_arlen),
+    .s_axi_arvalid     (EXTERNAL_DDR ? 1'b0  : ddr_arvalid),
+    .s_axi_arready     (int_ddr_arready),
+    .s_axi_rdata       (int_ddr_rdata),
+    .s_axi_rresp       (int_ddr_rresp),
+    .s_axi_rlast       (int_ddr_rlast),
+    .s_axi_rvalid      (int_ddr_rvalid),
+    .s_axi_rready      (EXTERNAL_DDR ? 1'b0  : ddr_rready),
+    .s_axi_awaddr      (EXTERNAL_DDR ? 64'b0 : ddr_awaddr),
+    .s_axi_awlen       (EXTERNAL_DDR ? 8'b0  : ddr_awlen),
+    .s_axi_awvalid     (EXTERNAL_DDR ? 1'b0  : ddr_awvalid),
+    .s_axi_awready     (int_ddr_awready),
+    .s_axi_wdata       (EXTERNAL_DDR ? 64'b0 : ddr_wdata),
+    .s_axi_wstrb       (EXTERNAL_DDR ? 8'b0  : ddr_wstrb),
+    .s_axi_wlast       (EXTERNAL_DDR ? 1'b0  : ddr_wlast),
+    .s_axi_wvalid      (EXTERNAL_DDR ? 1'b0  : ddr_wvalid),
+    .s_axi_wready      (int_ddr_wready),
+    .s_axi_bresp       (int_ddr_bresp),
+    .s_axi_bvalid      (int_ddr_bvalid),
+    .s_axi_bready      (EXTERNAL_DDR ? 1'b0  : ddr_bready)
   );
+
+  generate
+    if (EXTERNAL_DDR) begin : g_ddr_external
+      assign ddr_awready   = m_ddr_awready;
+      assign ddr_wready    = m_ddr_wready;
+      assign ddr_bid       = m_ddr_bid;
+      assign ddr_bresp     = m_ddr_bresp;
+      assign ddr_bvalid    = m_ddr_bvalid;
+      assign m_ddr_awid    = ddr_awid;
+      assign m_ddr_awaddr  = ddr_awaddr;
+      assign m_ddr_awlen   = ddr_awlen;
+      assign m_ddr_awsize  = ddr_awsize;
+      assign m_ddr_awburst = ddr_awburst;
+      assign m_ddr_awvalid = ddr_awvalid;
+      assign m_ddr_wdata   = ddr_wdata;
+      assign m_ddr_wstrb   = ddr_wstrb;
+      assign m_ddr_wlast   = ddr_wlast;
+      assign m_ddr_wvalid  = ddr_wvalid;
+      assign m_ddr_bready  = ddr_bready;
+      assign ddr_arready   = m_ddr_arready;
+      assign ddr_rid       = m_ddr_rid;
+      assign ddr_rdata     = m_ddr_rdata;
+      assign ddr_rresp     = m_ddr_rresp;
+      assign ddr_rlast     = m_ddr_rlast;
+      assign ddr_rvalid    = m_ddr_rvalid;
+      assign m_ddr_arid    = ddr_arid;
+      assign m_ddr_araddr  = ddr_araddr;
+      assign m_ddr_arlen   = ddr_arlen;
+      assign m_ddr_arsize  = ddr_arsize;
+      assign m_ddr_arburst = ddr_arburst;
+      assign m_ddr_arvalid = ddr_arvalid;
+      assign m_ddr_rready  = ddr_rready;
+      assign o_tb_rd_data  = 8'h00;
+    end else begin : g_ddr_internal
+      assign ddr_awready   = int_ddr_awready;
+      assign ddr_wready    = int_ddr_wready;
+      assign ddr_bid       = int_ddr_bid;
+      assign ddr_bresp     = int_ddr_bresp;
+      assign ddr_bvalid    = int_ddr_bvalid;
+      assign ddr_arready   = int_ddr_arready;
+      assign ddr_rid       = int_ddr_rid;
+      assign ddr_rdata     = int_ddr_rdata;
+      assign ddr_rresp     = int_ddr_rresp;
+      assign ddr_rlast     = int_ddr_rlast;
+      assign ddr_rvalid    = int_ddr_rvalid;
+      assign o_tb_rd_data  = int_tb_rd_data;
+      assign m_ddr_awid    = '0;
+      assign m_ddr_awaddr  = '0;
+      assign m_ddr_awlen   = '0;
+      assign m_ddr_awsize  = '0;
+      assign m_ddr_awburst = '0;
+      assign m_ddr_awvalid = 1'b0;
+      assign m_ddr_wdata   = '0;
+      assign m_ddr_wstrb   = '0;
+      assign m_ddr_wlast   = 1'b0;
+      assign m_ddr_wvalid  = 1'b0;
+      assign m_ddr_bready  = 1'b0;
+      assign m_ddr_arid    = '0;
+      assign m_ddr_araddr  = '0;
+      assign m_ddr_arlen   = '0;
+      assign m_ddr_arsize  = '0;
+      assign m_ddr_arburst = '0;
+      assign m_ddr_arvalid = 1'b0;
+      assign m_ddr_rready  = 1'b0;
+    end
+  endgenerate
 
   // =========================================================================
   // S2: MMIO stub (for future peripherals like timer, GPIO, APLIC)
