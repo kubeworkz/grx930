@@ -141,9 +141,14 @@ modules against the public DDR4 DRAMSys config:
 - All modes check that AXI AR/R/AW/W/B handshakes happened, all responses
   were OKAY, and the bridge reported no internal error.
 
-The public DRAMSys repository has no DDR5 memspec. DDR5 needs the licensed
-DRAMSys extensions. The bridge tests and the SoC smoke tests use DDR4 so they
-can run without that license.
+The public DRAMSys repository has no DDR5 model. The local minimal DDR5 model
+adds `MemSpecDDR5` and `CheckerDDR5` to the DRAMSys 5.7.0 checkout. It covers
+one rank per channel, all-bank refresh, and no power-down. It does not model
+same-bank refresh, refresh management, power-down, multiple ranks, or power
+analysis. Unsupported commands stop the simulation. The model also stops at
+startup when the controller config uses same-bank refresh, refresh
+management, or power-down. It is not a full JEDEC DDR5 timing model. The
+default bridge and SoC smoke tests still use DDR4.
 
 ## Files
 
@@ -163,11 +168,20 @@ can run without that license.
 - `firmware/bin2hex.py`: converts a raw firmware binary to the byte-addressed
   hex format used by the smoke harness.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
+- `run_ddr5_negative_tests.sh`: checks that DDR5 configs with same-bank
+  refresh, refresh management, or power-down stop with an error.
 - `run_soc_smoke.sh`: builds and runs the SoC-level smoke test in WSL.
-- `configs/ddr4-bridge-smoke.json`: test config.
+- `configs/ddr4-bridge-smoke.json`: DDR4 test config.
 - `configs/JEDEC_4Gb_DDR4-1866_8bit_A.json`,
   `configs/am_ddr4_8x4Gbx8_dimm_p1KB_brc.json`,
   `configs/fr_fcfs.json`: unmodified public DRAMSys v5.7.0 DDR4 config files.
+- `configs/ddr5-bridge-smoke.json`: minimal DDR5 test config. It reuses
+  `fr_fcfs.json`.
+- `configs/ddr5-16Gbx8-4800.json`: DDR5-4800 16Gb x8 memspec for the minimal
+  model.
+- `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
+- `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
+  checkout. It adds `MemSpecDDR5` and `CheckerDDR5` and enables `DDR5_SIM`.
 
 ## Bridge test
 
@@ -219,6 +233,23 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build -j2
 ```
 
+To use the minimal DDR5 model, apply the patch before the build:
+
+```sh
+cd /path/to/DRAMSys
+git apply /path/to/grx930/c930/sim/dramsys/patches/ddr5-min-dramsys-5.7.0.patch
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DDRAMSYS_BUILD_CLI=OFF -DDRAMSYS_USE_EXTENSIONS=OFF
+cmake --build build -j2
+```
+
+Run the bridge test on the DDR5 config:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh configs/ddr5-bridge-smoke.json
+```
+
 Run the bridge test:
 
 ```sh
@@ -228,6 +259,19 @@ DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh
 
 The script prints `[tb] PASS` and exits 0 when all checks pass. Use
 `BUILD_DIR=/tmp/grx930-bridge-build` to keep the binary out of the worktree.
+
+Check that DDR5 configs with unsupported controller options stop with an
+error:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_ddr5_negative_tests.sh
+```
+
+The script creates temporary configs from `configs/ddr5-bridge-smoke.json`
+with same-bank refresh, refresh management, or power-down. Each run must exit
+non-zero with the expected error message. The script prints `[neg] PASS` and
+exits 0 when all three cases pass.
 
 Run the SoC smoke test (CPU mode is the default; NPU mode uses `MODE=npu`,
 video and keyboard smoke mode uses `MODE=video`, and free-running video mode
@@ -273,6 +317,14 @@ mode failed:
 ```sh
 cd /path/to/grx930/c930
 make dramsys_smoke
+```
+
+Set `CONFIG=sim/dramsys/configs/ddr5-bridge-smoke.json` to run all four
+modes on the minimal DDR5 config:
+
+```sh
+cd /path/to/grx930/c930
+CONFIG=sim/dramsys/configs/ddr5-bridge-smoke.json make dramsys_smoke
 ```
 
 `VERILATOR_BIN` can also be a native Linux `verilator`. If it is the Windows

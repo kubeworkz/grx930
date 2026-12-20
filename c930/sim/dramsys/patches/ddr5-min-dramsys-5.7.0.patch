@@ -1,0 +1,649 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 5fad502..7f32b71 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -48,6 +48,7 @@ add_library(dramsys
+     DRAMSys/configuration/memspec/MemSpec.cpp
+     DRAMSys/configuration/memspec/MemSpecDDR3.cpp
+     DRAMSys/configuration/memspec/MemSpecDDR4.cpp
++    DRAMSys/configuration/memspec/MemSpecDDR5.cpp
+     DRAMSys/configuration/memspec/MemSpecGDDR5.cpp
+     DRAMSys/configuration/memspec/MemSpecGDDR5X.cpp
+     DRAMSys/configuration/memspec/MemSpecGDDR6.cpp
+@@ -62,6 +63,7 @@ add_library(dramsys
+     DRAMSys/controller/McConfig.cpp
+     DRAMSys/controller/checker/CheckerDDR3.cpp
+     DRAMSys/controller/checker/CheckerDDR4.cpp
++    DRAMSys/controller/checker/CheckerDDR5.cpp
+     DRAMSys/controller/checker/CheckerGDDR5.cpp
+     DRAMSys/controller/checker/CheckerGDDR5X.cpp
+     DRAMSys/controller/checker/CheckerGDDR6.cpp
+@@ -159,6 +161,7 @@ string(TIMESTAMP CURRENT_YEAR "%Y")
+ target_compile_definitions(dramsys PRIVATE
+     DRAMSYS_VERSION="${DRAMSys_VERSION}"
+     DRAMSYS_YEAR="${CURRENT_YEAR}"
++    DDR5_SIM
+ )
+ 
+ target_link_libraries(dramsys
+diff --git a/src/DRAMSys/DRAMSys.cpp b/src/DRAMSys/DRAMSys.cpp
+index 98d28d7..abf724f 100644
+--- a/src/DRAMSys/DRAMSys.cpp
++++ b/src/DRAMSys/DRAMSys.cpp
+@@ -152,7 +152,7 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
+     arbiter(createArbiter()),
+     dram(std::make_unique<Dram>(
+         "Dram", &backingStore, memSpec.get(), simconfig.powerAnalysis, &DRAMPowerMappings)),
+-    checker(createChecker(*memSpec)),
++    checker(createChecker(*memSpec, *mcConfig)),
+     phy(std::make_unique<Phy>("Phy", simconfig.efficiencyMode)),
+     database(simid + ".tdb"),
+     databaseRecorder(database),
+@@ -408,7 +408,8 @@ std::unique_ptr<Arbiter> DRAMSys::createArbiter()
+     return {};
+ }
+ 
+-std::unique_ptr<CheckerIF> DRAMSys::createChecker(MemSpec const& memSpec)
++std::unique_ptr<CheckerIF> DRAMSys::createChecker(MemSpec const& memSpec,
++                                                  McConfig const& mcConfig)
+ {
+     std::unique_ptr<CheckerIF> checker;
+ 
+@@ -456,7 +457,8 @@ std::unique_ptr<CheckerIF> DRAMSys::createChecker(MemSpec const& memSpec)
+ #ifdef DDR5_SIM
+     else if (memSpec.memoryType == DRAMUtils::MemSpec::MemSpecDDR5::id)
+     {
+-        checker = std::make_unique<CheckerDDR5>(dynamic_cast<const MemSpecDDR5&>(memSpec));
++        checker = std::make_unique<CheckerDDR5>(dynamic_cast<const MemSpecDDR5&>(memSpec),
++                                                mcConfig);
+     }
+ #endif
+ #ifdef LPDDR5_SIM
+diff --git a/src/DRAMSys/DRAMSys.h b/src/DRAMSys/DRAMSys.h
+index ec77666..34330e6 100644
+--- a/src/DRAMSys/DRAMSys.h
++++ b/src/DRAMSys/DRAMSys.h
+@@ -143,7 +143,7 @@ private:
+                                                   const AddressDecoder& addressDecoder);
+     void createDRAMPowers(const DRAMUtils::MemSpec::MemSpecVariant& memSpecVar);
+     static std::unique_ptr<CheckerIF>
+-    createChecker(MemSpec const& memSpec);
++    createChecker(MemSpec const& memSpec, McConfig const& mcConfig);
+ 
+     std::unique_ptr<Arbiter> createArbiter();
+ 
+diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
+new file mode 100644
+index 0000000..7d3b481
+--- /dev/null
++++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
+@@ -0,0 +1,62 @@
++// Minimal DDR5 memory spec: one rank per channel, all-bank refresh, no power-down.
++
++#ifndef MEMSPECDDR5_H
++#define MEMSPECDDR5_H
++
++#include "DRAMSys/configuration/memspec/MemSpec.h"
++
++#include <DRAMUtils/memspec/standards/MemSpecDDR5.h>
++
++#include <systemc>
++
++namespace DRAMSys
++{
++
++class MemSpecDDR5 final : public MemSpec
++{
++public:
++    explicit MemSpecDDR5(const DRAMUtils::MemSpec::MemSpecDDR5& memSpec);
++
++    const sc_core::sc_time tRAS;
++    const sc_core::sc_time tRC;
++    const sc_core::sc_time tRCD;
++    const sc_core::sc_time tRP;
++    const sc_core::sc_time tRTP;
++    const sc_core::sc_time tRL;
++    const sc_core::sc_time tRPRE;
++    const sc_core::sc_time tWL;
++    const sc_core::sc_time tWPRE;
++    const sc_core::sc_time tWR;
++    const sc_core::sc_time tRFC;
++    const sc_core::sc_time tREFI;
++    const sc_core::sc_time tCCD_S;
++    const sc_core::sc_time tCCD_L;
++    const sc_core::sc_time tCCD_M;
++    const sc_core::sc_time tCCD_S_WR;
++    const sc_core::sc_time tCCD_L_WR;
++    const sc_core::sc_time tCCD_L_WR2;
++    const sc_core::sc_time tCCD_M_WR;
++    const sc_core::sc_time tRRD_S;
++    const sc_core::sc_time tRRD_L;
++    const sc_core::sc_time tFAW;
++    const sc_core::sc_time tWTR_S;
++    const sc_core::sc_time tWTR_L;
++    const sc_core::sc_time tWTR_M;
++    const sc_core::sc_time tRTRS;
++
++    void print() const override;
++
++    [[nodiscard]] sc_core::sc_time getRefreshIntervalAB() const override;
++
++    [[nodiscard]] sc_core::sc_time
++    getExecutionTime(Command command, const tlm::tlm_generic_payload& payload) const override;
++    [[nodiscard]] TimeInterval
++    getIntervalOnDataStrobe(Command command,
++                            const tlm::tlm_generic_payload& payload) const override;
++
++    [[nodiscard]] bool requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const override;
++};
++
++} // namespace DRAMSys
++
++#endif // MEMSPECDDR5_H
+diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
+new file mode 100644
+index 0000000..162f6b9
+--- /dev/null
++++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
+@@ -0,0 +1,151 @@
++#include "MemSpecDDR5.h"
++
++#include <algorithm>
++#include <iostream>
++
++using namespace sc_core;
++using namespace tlm;
++
++namespace DRAMSys
++{
++
++using DRAMUtils::MemSpec::RefModeTypeDDR5;
++
++MemSpecDDR5::MemSpecDDR5(const DRAMUtils::MemSpec::MemSpecDDR5& memSpec) :
++    MemSpec(memSpec,
++            memSpec.memarchitecturespec.nbrOfChannels,
++            memSpec.memarchitecturespec.nbrOfRanks,
++            memSpec.memarchitecturespec.nbrOfBanks,
++            memSpec.memarchitecturespec.nbrOfBankGroups,
++            memSpec.memarchitecturespec.nbrOfBanks /
++                memSpec.memarchitecturespec.nbrOfBankGroups,
++            memSpec.memarchitecturespec.nbrOfBanks *
++                memSpec.memarchitecturespec.nbrOfRanks,
++            memSpec.memarchitecturespec.nbrOfBankGroups *
++                memSpec.memarchitecturespec.nbrOfRanks,
++            memSpec.memarchitecturespec.nbrOfDevices),
++    tRAS(tCK * memSpec.memtimingspec.RAS),
++    tRC(tCK * (memSpec.memtimingspec.RAS + memSpec.memtimingspec.RP)),
++    tRCD(tCK * memSpec.memtimingspec.RCD),
++    tRP(tCK * memSpec.memtimingspec.RP),
++    tRTP(tCK * memSpec.memtimingspec.RTP),
++    tRL(tCK * memSpec.memtimingspec.RL),
++    tRPRE(tCK * memSpec.memtimingspec.RPRE),
++    tWL(tCK * memSpec.memtimingspec.WL),
++    tWPRE(tCK * memSpec.memtimingspec.WPRE),
++    tWR(tCK * memSpec.memtimingspec.WR),
++    tRFC((memSpec.memarchitecturespec.RefMode == RefModeTypeDDR5::REF_MODE_2) ?
++        (tCK * memSpec.memtimingspec.RFC2_slr)
++             : (tCK * memSpec.memtimingspec.RFC1_slr)),
++    tREFI((memSpec.memarchitecturespec.RefMode == RefModeTypeDDR5::REF_MODE_2) ?
++        (tCK * memSpec.memtimingspec.REFI2)
++              : (tCK * memSpec.memtimingspec.REFI1)),
++    tCCD_S(tCK * memSpec.memtimingspec.CCD_S_slr),
++    tCCD_L(tCK * memSpec.memtimingspec.CCD_L_slr),
++    tCCD_M(tCK * memSpec.memtimingspec.CCD_M_slr),
++    tCCD_S_WR(tCK * memSpec.memtimingspec.CCD_S_WR_slr),
++    tCCD_L_WR(tCK * memSpec.memtimingspec.CCD_L_WR_slr),
++    tCCD_L_WR2(tCK * memSpec.memtimingspec.CCD_L_WR2_slr),
++    tCCD_M_WR(tCK * memSpec.memtimingspec.CCD_M_WR_slr),
++    tRRD_S(tCK * memSpec.memtimingspec.RRD_S_slr),
++    tRRD_L(tCK * memSpec.memtimingspec.RRD_L_slr),
++    tFAW(tCK * memSpec.memtimingspec.FAW_slr),
++    tWTR_S(tCK * memSpec.memtimingspec.WTR_S),
++    tWTR_L(tCK * memSpec.memtimingspec.WTR_L),
++    tWTR_M(tCK * memSpec.memtimingspec.WTR_M),
++    tRTRS(tCK * memSpec.memtimingspec.RTRS)
++{
++    if (RefModeTypeDDR5::INVALID == memSpec.memarchitecturespec.RefMode)
++        SC_REPORT_FATAL("MemSpecDDR5",
++                        "Invalid refresh mode! "
++                        "Set 1 for normal or 2 for fine granularity refresh mode.");
++    if (memSpec.memarchitecturespec.nbrOfRanks != 1)
++        SC_REPORT_FATAL("MemSpecDDR5",
++                        "The minimal DDR5 model supports one rank per channel.");
++    if (memSpec.memarchitecturespec.nbrOfBankGroups == 0 ||
++        memSpec.memarchitecturespec.nbrOfBanks % memSpec.memarchitecturespec.nbrOfBankGroups != 0)
++        SC_REPORT_FATAL("MemSpecDDR5",
++                        "Number of banks must be a nonzero multiple of the number of bank groups.");
++
++    // DDR5 uses a two-cycle command/address bus.
++    std::fill(commandLengthInCycles.begin(), commandLengthInCycles.end(), 2.0);
++
++    deviceSizeBits =
++        static_cast<uint64_t>(banksPerRank) * rowsPerBank * columnsPerRow * bitWidth;
++    deviceSizeBytes = deviceSizeBits / 8;
++    memorySizeBytes = deviceSizeBytes * devicesPerRank * ranksPerChannel * numberOfChannels;
++}
++
++void MemSpecDDR5::print() const
++{
++    std::cout << "Memory Configuration:" << std::endl << std::endl;
++    std::cout << " Memory type:           " << "DDR5 (minimal model)" << std::endl;
++    std::cout << " Memory size in bytes:  " << memorySizeBytes << std::endl;
++    std::cout << " Channels:              " << numberOfChannels << std::endl;
++    std::cout << " Ranks per channel:     " << ranksPerChannel << std::endl;
++    std::cout << " Bank groups per rank:  " << groupsPerRank << std::endl;
++    std::cout << " Banks per rank:        " << banksPerRank << std::endl;
++    std::cout << " Rows per bank:         " << rowsPerBank << std::endl;
++    std::cout << " Columns per row:       " << columnsPerRow << std::endl;
++    std::cout << " Device width in bits:  " << bitWidth << std::endl;
++    std::cout << " Device size in bits:   " << deviceSizeBits << std::endl;
++    std::cout << " Device size in bytes:  " << deviceSizeBytes << std::endl;
++    std::cout << " Devices per rank:      " << devicesPerRank << std::endl;
++    std::cout << std::endl;
++}
++
++sc_time MemSpecDDR5::getRefreshIntervalAB() const
++{
++    return tREFI;
++}
++
++sc_time MemSpecDDR5::getExecutionTime(Command command,
++                                      [[maybe_unused]] const tlm_generic_payload& payload) const
++{
++    if (command == Command::PREPB || command == Command::PREAB)
++        return tRP;
++
++    if (command == Command::ACT)
++        return tRCD;
++
++    if (command == Command::RD)
++        return tRL + burstDuration;
++
++    if (command == Command::RDA)
++        return tRTP + tRP;
++
++    if (command == Command::WR || command == Command::MWR)
++        return tWL + burstDuration;
++
++    if (command == Command::WRA || command == Command::MWRA)
++        return tWL + burstDuration + tWR + tRP;
++
++    if (command == Command::REFAB)
++        return tRFC;
++
++    SC_REPORT_FATAL("getExecutionTime",
++                    "command not known or command doesn't have a fixed execution time");
++    throw;
++}
++
++TimeInterval
++MemSpecDDR5::getIntervalOnDataStrobe(Command command,
++                                     [[maybe_unused]] const tlm::tlm_generic_payload& payload) const
++{
++    if (command == Command::RD || command == Command::RDA)
++        return {tRL, tRL + burstDuration};
++
++    if (command == Command::WR || command == Command::WRA || command == Command::MWR ||
++        command == Command::MWRA)
++        return {tWL, tWL + burstDuration};
++
++    SC_REPORT_FATAL("MemSpec", "Method was called with invalid argument");
++    throw;
++}
++
++bool MemSpecDDR5::requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const
++{
++    return !allBytesEnabled(payload);
++}
++
++} // namespace DRAMSys
+diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
+new file mode 100644
+index 0000000..52437f8
+--- /dev/null
++++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
+@@ -0,0 +1,52 @@
++// Minimal DDR5 timing checker: single rank, all-bank refresh, no power-down.
++
++#ifndef CHECKERDDR5_H
++#define CHECKERDDR5_H
++
++#include "DRAMSys/controller/checker/CheckerIF.h"
++#include "DRAMSys/configuration/memspec/MemSpecDDR5.h"
++#include "DRAMSys/controller/McConfig.h"
++
++#include <queue>
++
++namespace DRAMSys
++{
++
++class CheckerDDR5 final : public CheckerIF
++{
++public:
++    CheckerDDR5(const MemSpecDDR5& memSpec, const McConfig& config);
++    [[nodiscard]] sc_core::sc_time timeToSatisfyConstraints(Command command, const tlm::tlm_generic_payload& payload, int controllerID) const override;
++    void insert(Command command, const tlm::tlm_generic_payload& payload, int controllerID) override;
++
++private:
++    const MemSpecDDR5& memSpec;
++
++    sc_core::sc_time tBURST;
++    sc_core::sc_time tRDWR;
++    sc_core::sc_time tWRRD_S;
++    sc_core::sc_time tWRRD_L;
++    sc_core::sc_time tRDAACT;
++    sc_core::sc_time tWRPRE;
++    sc_core::sc_time tWRAACT;
++
++    template<typename T>
++    using CommandArray = std::array<T, Command::END_ENUM>;
++    template<typename T>
++    using BankVector = ControllerVector<Bank, T>;
++    template<typename T>
++    using BankGroupVector = ControllerVector<BankGroup, T>;
++    template<typename T>
++    using RankVector = ControllerVector<Rank, T>;
++
++    CommandArray<BankVector<sc_core::sc_time>> nextCommandByBank;
++    CommandArray<BankGroupVector<sc_core::sc_time>> nextCommandByBankGroup;
++    CommandArray<RankVector<sc_core::sc_time>> nextCommandByRank;
++
++    RankVector<std::queue<sc_core::sc_time>> last4ActivatesOnRank;
++    std::vector<sc_core::sc_time> nextCommandOnBus;
++};
++
++} // namespace DRAMSys
++
++#endif // CHECKERDDR5_H
+diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.cpp b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
+new file mode 100644
+index 0000000..dc38240
+--- /dev/null
++++ b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
+@@ -0,0 +1,286 @@
++#include "CheckerDDR5.h"
++#include "DRAMSys/common/DebugManager.h"
++
++#include <algorithm>
++#include <array>
++
++using namespace sc_core;
++using namespace tlm;
++
++namespace DRAMSys
++{
++
++namespace
++{
++
++const std::array<Command, 4> kWriteCommands = {
++    Command::WR, Command::MWR, Command::WRA, Command::MWRA};
++const std::array<Command, 6> kReadWriteCommands = {
++    Command::RD, Command::RDA, Command::WR, Command::MWR, Command::WRA, Command::MWRA};
++
++bool isSupportedCommand(Command command)
++{
++    switch (command)
++    {
++    case Command::RD:
++    case Command::RDA:
++    case Command::WR:
++    case Command::MWR:
++    case Command::WRA:
++    case Command::MWRA:
++    case Command::ACT:
++    case Command::PREPB:
++    case Command::PREAB:
++    case Command::REFAB:
++        return true;
++    default:
++        return false;
++    }
++}
++
++void reportUnsupportedCommand(Command command)
++{
++    SC_REPORT_FATAL("CheckerDDR5",
++                    ("Command not supported by the minimal DDR5 model: " +
++                     command.toString())
++                        .c_str());
++}
++
++} // namespace
++
++CheckerDDR5::CheckerDDR5(const MemSpecDDR5& memSpec, const McConfig& config) :
++    memSpec(memSpec)
++{
++    if (config.refreshPolicy != McConfig::RefreshPolicy::AllBank)
++        SC_REPORT_FATAL("CheckerDDR5",
++                        "The minimal DDR5 model supports only all-bank refresh.");
++    if (config.refreshManagement)
++        SC_REPORT_FATAL("CheckerDDR5",
++                        "The minimal DDR5 model does not support refresh management.");
++    if (config.powerDownPolicy != McConfig::PowerDownPolicy::NoPowerDown)
++        SC_REPORT_FATAL("CheckerDDR5",
++                        "The minimal DDR5 model does not support power-down.");
++
++    nextCommandByBank.fill(
++        {BankVector<sc_time>(memSpec.numberOfChannels * memSpec.banksPerChannel, SC_ZERO_TIME)});
++    nextCommandByBankGroup.fill({BankGroupVector<sc_time>(
++        memSpec.numberOfChannels * memSpec.bankGroupsPerChannel, SC_ZERO_TIME)});
++    nextCommandByRank.fill(
++        {RankVector<sc_time>(memSpec.numberOfChannels * memSpec.ranksPerChannel, SC_ZERO_TIME)});
++    last4ActivatesOnRank =
++        RankVector<std::queue<sc_time>>(memSpec.numberOfChannels * memSpec.ranksPerChannel);
++
++    tBURST = (static_cast<double>(memSpec.defaultBurstLength) /
++              static_cast<double>(memSpec.dataRate)) *
++             memSpec.tCK;
++    tRDWR = ((((memSpec.tRL + tBURST) + memSpec.tCK) - memSpec.tWL) + memSpec.tWPRE);
++    tWRRD_S = ((memSpec.tWL + tBURST) + memSpec.tWTR_S);
++    tWRRD_L = ((memSpec.tWL + tBURST) + memSpec.tWTR_L);
++    tRDAACT = (memSpec.tRTP + memSpec.tRP);
++    tWRPRE = ((memSpec.tWL + tBURST) + memSpec.tWR);
++    tWRAACT = (tWRPRE + memSpec.tRP);
++
++    nextCommandOnBus = std::vector<sc_time>(memSpec.numberOfChannels, SC_ZERO_TIME);
++}
++
++sc_time CheckerDDR5::timeToSatisfyConstraints(Command command,
++                                              const tlm_generic_payload& payload,
++                                              int controllerID) const
++{
++    if (!isSupportedCommand(command))
++    {
++        reportUnsupportedCommand(command);
++        return SC_ZERO_TIME;
++    }
++
++    const auto bank = static_cast<Bank>(controllerID * memSpec.banksPerChannel +
++                                        static_cast<std::size_t>(ControllerExtension::getBank(payload)));
++    const auto bankGroup =
++        static_cast<BankGroup>(controllerID * memSpec.bankGroupsPerChannel +
++                               static_cast<std::size_t>(ControllerExtension::getBankGroup(payload)));
++    const auto rank = static_cast<Rank>(controllerID * memSpec.ranksPerChannel +
++                                        static_cast<std::size_t>(ControllerExtension::getRank(payload)));
++
++    sc_time earliestTimeToStart = sc_time_stamp();
++    earliestTimeToStart = std::max(earliestTimeToStart, nextCommandByBank[command][bank]);
++    earliestTimeToStart = std::max(earliestTimeToStart, nextCommandByBankGroup[command][bankGroup]);
++    earliestTimeToStart = std::max(earliestTimeToStart, nextCommandByRank[command][rank]);
++    earliestTimeToStart = std::max(earliestTimeToStart, nextCommandOnBus[controllerID]);
++
++    return earliestTimeToStart;
++}
++
++void CheckerDDR5::insert(Command command, const tlm_generic_payload& payload, int controllerID)
++{
++    if (!isSupportedCommand(command))
++    {
++        reportUnsupportedCommand(command);
++        return;
++    }
++
++    const std::size_t bankOffset = controllerID * memSpec.banksPerChannel;
++    const std::size_t bankRelative = static_cast<std::size_t>(ControllerExtension::getBank(payload));
++    const auto bankAbsolute = static_cast<Bank>(bankOffset + bankRelative);
++    const std::size_t bankGroupOffset = controllerID * memSpec.bankGroupsPerChannel;
++    const std::size_t bankGroupRelative =
++        static_cast<std::size_t>(ControllerExtension::getBankGroup(payload));
++    const auto bankGroupAbsolute = static_cast<BankGroup>(bankGroupOffset + bankGroupRelative);
++    const std::size_t rankOffset = controllerID * memSpec.ranksPerChannel;
++    const std::size_t rankRelative = static_cast<std::size_t>(ControllerExtension::getRank(payload));
++    const auto rankAbsolute = static_cast<Rank>(rankOffset + rankRelative);
++
++    PRINTDEBUGMESSAGE("CheckerDDR5",
++                      "Changing state on bank " + std::to_string(bankRelative) +
++                          " (relative bank number: " + std::to_string(bankRelative) + ")" +
++                          " command is " + command.toString());
++
++    const sc_time& currentTime = sc_time_stamp();
++
++    auto constrainBank = [&](Command next, const sc_time& delay)
++    {
++        sc_time& earliest = nextCommandByBank[next][bankAbsolute];
++        earliest = std::max(earliest, currentTime + delay);
++    };
++    auto constrainBankGroup = [&](Command next, const sc_time& delay)
++    {
++        sc_time& earliest = nextCommandByBankGroup[next][bankGroupAbsolute];
++        earliest = std::max(earliest, currentTime + delay);
++    };
++    auto constrainRank = [&](Command next, const sc_time& delay)
++    {
++        sc_time& earliest = nextCommandByRank[next][rankAbsolute];
++        earliest = std::max(earliest, currentTime + delay);
++    };
++
++    switch (command)
++    {
++    case Command::RD:
++        constrainBank(Command::PREPB, memSpec.tRTP);
++        constrainBank(Command::RD, memSpec.tCCD_L);
++        constrainBank(Command::RDA, memSpec.tCCD_L);
++        constrainBankGroup(Command::RD, memSpec.tCCD_L);
++        constrainBankGroup(Command::RDA, memSpec.tCCD_L);
++        constrainRank(Command::PREAB, memSpec.tRTP);
++        constrainRank(Command::RD, memSpec.tCCD_S);
++        constrainRank(Command::RDA, memSpec.tCCD_S);
++        for (const Command next : kWriteCommands)
++        {
++            constrainBank(next, tRDWR);
++            constrainBankGroup(next, tRDWR);
++            constrainRank(next, tRDWR);
++        }
++        break;
++
++    case Command::RDA:
++        constrainBank(Command::ACT, tRDAACT);
++        constrainBankGroup(Command::RD, memSpec.tCCD_L);
++        constrainBankGroup(Command::RDA, memSpec.tCCD_L);
++        constrainRank(Command::RD, memSpec.tCCD_S);
++        constrainRank(Command::RDA, memSpec.tCCD_S);
++        constrainRank(Command::PREAB, memSpec.tRTP);
++        constrainRank(Command::REFAB, tRDAACT);
++        for (const Command next : kWriteCommands)
++        {
++            constrainBankGroup(next, tRDWR);
++            constrainRank(next, tRDWR);
++        }
++        break;
++
++    case Command::WR:
++    case Command::MWR:
++    {
++        const bool masked = (command == Command::MWR);
++        const sc_time& longWriteDelay = masked ? memSpec.tCCD_L_WR : memSpec.tCCD_L_WR2;
++
++        constrainBank(Command::PREPB, tWRPRE);
++        constrainBank(Command::WR, longWriteDelay);
++        constrainBank(Command::WRA, longWriteDelay);
++        constrainBank(Command::MWR, memSpec.tCCD_L_WR);
++        constrainBank(Command::MWRA, memSpec.tCCD_L_WR);
++        constrainBank(Command::RD, tWRRD_L);
++        constrainBank(Command::RDA, std::max(tWRRD_L, tWRPRE - memSpec.tRTP));
++        constrainBankGroup(Command::WR, longWriteDelay);
++        constrainBankGroup(Command::WRA, longWriteDelay);
++        constrainBankGroup(Command::MWR, memSpec.tCCD_L_WR);
++        constrainBankGroup(Command::MWRA, memSpec.tCCD_L_WR);
++        constrainBankGroup(Command::RD, tWRRD_L);
++        constrainBankGroup(Command::RDA, tWRRD_L);
++        constrainRank(Command::PREAB, tWRPRE);
++        constrainRank(Command::RD, tWRRD_S);
++        constrainRank(Command::RDA, tWRRD_S);
++        for (const Command next : kWriteCommands)
++            constrainRank(next, memSpec.tCCD_S_WR);
++        break;
++    }
++
++    case Command::WRA:
++    case Command::MWRA:
++    {
++        const bool masked = (command == Command::MWRA);
++        const sc_time& longWriteDelay = masked ? memSpec.tCCD_L_WR : memSpec.tCCD_L_WR2;
++
++        constrainBank(Command::ACT, tWRAACT);
++        constrainBankGroup(Command::WR, longWriteDelay);
++        constrainBankGroup(Command::WRA, longWriteDelay);
++        constrainBankGroup(Command::MWR, memSpec.tCCD_L_WR);
++        constrainBankGroup(Command::MWRA, memSpec.tCCD_L_WR);
++        constrainBankGroup(Command::RD, tWRRD_L);
++        constrainBankGroup(Command::RDA, tWRRD_L);
++        constrainRank(Command::PREAB, tWRPRE);
++        constrainRank(Command::REFAB, tWRPRE + memSpec.tRP);
++        constrainRank(Command::RD, tWRRD_S);
++        constrainRank(Command::RDA, tWRRD_S);
++        for (const Command next : kWriteCommands)
++            constrainRank(next, memSpec.tCCD_S_WR);
++        break;
++    }
++
++    case Command::ACT:
++        constrainBank(Command::PREPB, memSpec.tRAS);
++        constrainBank(Command::ACT, memSpec.tRC);
++        for (const Command next : kReadWriteCommands)
++            constrainBank(next, memSpec.tRCD);
++        constrainBankGroup(Command::ACT, memSpec.tRRD_L);
++        constrainRank(Command::PREAB, memSpec.tRAS);
++        constrainRank(Command::ACT, memSpec.tRRD_S);
++        constrainRank(Command::REFAB, memSpec.tRC);
++
++        last4ActivatesOnRank[rankAbsolute].push(currentTime +
++                                                memSpec.getCommandLength(command));
++        if (last4ActivatesOnRank[rankAbsolute].size() >= 4)
++        {
++            const sc_time constraint = last4ActivatesOnRank[rankAbsolute].front() -
++                                       memSpec.getCommandLength(command) + memSpec.tFAW;
++            sc_time& earliest = nextCommandByRank[Command::ACT][rankAbsolute];
++            earliest = std::max(earliest, constraint);
++            last4ActivatesOnRank[rankAbsolute].pop();
++        }
++        break;
++
++    case Command::PREPB:
++        constrainBank(Command::ACT, memSpec.tRP);
++        constrainRank(Command::REFAB, memSpec.tRP);
++        break;
++
++    case Command::PREAB:
++        constrainRank(Command::ACT, memSpec.tRP);
++        constrainRank(Command::REFAB, memSpec.tRP);
++        break;
++
++    case Command::REFAB:
++        constrainRank(Command::ACT, memSpec.tRFC);
++        constrainRank(Command::PREPB, memSpec.tRFC);
++        constrainRank(Command::PREAB, memSpec.tRFC);
++        constrainRank(Command::REFAB, memSpec.tRFC);
++        break;
++
++    default:
++        reportUnsupportedCommand(command);
++        return;
++    }
++
++    nextCommandOnBus[controllerID] =
++        std::max(nextCommandOnBus[controllerID], currentTime + memSpec.getCommandLength(command));
++}
++
++} // namespace DRAMSys
