@@ -105,7 +105,7 @@ run-vcd: $(SIM_BIN)
 
 # Run with limited cycles
 run-limited: $(SIM_BIN)
-	$(SIM_BIN) $(FIRMWARE) 100000
+	$(SIM_BIN) $(FIRMWARE) --max-cycles 100000
 
 # Verilate only (no build)
 verilate:

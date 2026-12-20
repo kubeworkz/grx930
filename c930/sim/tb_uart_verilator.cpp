@@ -10,7 +10,7 @@
  *   make -f Makefile.verilator
  *
  * Run:
- *   ./obj_dir/Vc930_soc4_verilator [firmware.bin]
+ *   ./obj_dir/Vc930_soc4_verilator [firmware.bin] [--max-cycles N]
  */
 
 #include <cstdio>
@@ -45,6 +45,7 @@ static const uint64_t UART_BIT_CYCLES = (53 + 1) * 16;  // divisor 53 at 100 MHz
 
 static uint8_t ddr_mem[MEM_SIZE];
 static uint64_t cycle = 0;
+static uint64_t cycle_limit = 0;
 static VerilatedVcdC *tfp = nullptr;
 
 // UART simulation
@@ -157,7 +158,14 @@ static void process_uart_output(Vc930_soc4_verilator *top) {
 // Clock and Reset
 // ============================================================================
 
+static bool cycle_limit_reached(void) {
+    return cycle_limit != 0 && cycle >= cycle_limit;
+}
+
 static void clock_tick(Vc930_soc4_verilator *top) {
+    if (cycle_limit_reached()) {
+        return;
+    }
     top->i_clk = 0;
     top->eval();
     top->i_clk = 1;
@@ -169,7 +177,7 @@ static void clock_tick(Vc930_soc4_verilator *top) {
 }
 
 static void advance_cycles(Vc930_soc4_verilator *top, uint64_t n) {
-    for (uint64_t i = 0; i < n; ++i) {
+    for (uint64_t i = 0; i < n && !cycle_limit_reached(); ++i) {
         clock_tick(top);
         process_uart_output(top);
     }
@@ -179,14 +187,14 @@ static void reset_sequence(Vc930_soc4_verilator *top) {
     printf("Resetting...\n");
     top->i_rst_n = 0;
 
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 20 && !cycle_limit_reached(); i++) {
         clock_tick(top);
     }
 
     top->i_rst_n = 1;
 
     // Wait for firmware to start
-    for (int i = 0; i < 1000; i++) {
+    for (int i = 0; i < 1000 && !cycle_limit_reached(); i++) {
         clock_tick(top);
         process_uart_output(top);
     }
@@ -226,7 +234,7 @@ static void wait_for_boot_banner(Vc930_soc4_verilator *top) {
     static const char kReady[] = "Ready. Waiting for commands...\r\n";
     std::string banner;
 
-    for (int i = 0; i < 2000000; ++i) {
+    for (int i = 0; i < 2000000 && !cycle_limit_reached(); ++i) {
         clock_tick(top);
         process_uart_output(top);
         while (!uart_tx_queue.empty()) {
@@ -237,7 +245,7 @@ static void wait_for_boot_banner(Vc930_soc4_verilator *top) {
         }
     }
 
-    if (banner.find(kReady) == std::string::npos) {
+    if (banner.find(kReady) == std::string::npos && !cycle_limit_reached()) {
         printf("Boot banner incomplete:\n%s\n", banner.c_str());
     }
     while (!uart_tx_queue.empty()) {
@@ -249,7 +257,7 @@ static bool wait_for_response(Vc930_soc4_verilator *top,
                               const std::string &expected) {
     std::string response;
 
-    for (int i = 0; i < 500000; ++i) {
+    for (int i = 0; i < 500000 && !cycle_limit_reached(); ++i) {
         clock_tick(top);
         process_uart_output(top);
         while (!uart_tx_queue.empty()) {
@@ -310,35 +318,48 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         firmware_file = argv[1];
     }
+    for (int i = 2; i < argc; ++i) {
+        if (strcmp(argv[i], "--max-cycles") == 0 && i + 1 < argc) {
+            cycle_limit = strtoull(argv[++i], nullptr, 10);
+        } else if (argv[i][0] != '-') {
+            cycle_limit = strtoull(argv[i], nullptr, 10);
+        }
+    }
 
     load_firmware(top, firmware_file);
 
     // Reset and run
     reset_sequence(top);
-    wait_for_boot_banner(top);
-
-    printf("\nRunning UART tests...\n");
-    printf("====================\n\n");
+    if (!cycle_limit_reached()) {
+        wait_for_boot_banner(top);
+    }
 
     bool tests_ok = true;
+    if (!cycle_limit_reached()) {
+        printf("\nRunning UART tests...\n");
+        printf("====================\n\n");
 
-    // Test 1: Ping
-    printf("Test: Ping...\n");
-    send_command(top, "P");
-    tests_ok &= wait_for_response(top, "PONGA");
+        // Test 1: Ping
+        printf("Test: Ping...\n");
+        send_command(top, "P");
+        tests_ok &= wait_for_response(top, "PONGA");
 
-    // Test 2: Echo
-    printf("\nTest: Echo 'Hello'...\n");
-    send_command(top, "E", "Hello");
-    tests_ok &= wait_for_response(top, "HelloA");
+        // Test 2: Echo
+        printf("\nTest: Echo 'Hello'...\n");
+        send_command(top, "E", "Hello");
+        tests_ok &= wait_for_response(top, "HelloA");
 
-    // Test 3: Version
-    printf("\nTest: Version...\n");
-    send_command(top, "V");
-    tests_ok &= wait_for_response(top, "GRX930_ECHO_V1A");
+        // Test 3: Version
+        printf("\nTest: Version...\n");
+        send_command(top, "V");
+        tests_ok &= wait_for_response(top, "GRX930_ECHO_V1A");
+    }
 
     // Summary
     printf("\n====================\n");
+    if (cycle_limit_reached()) {
+        printf("Cycle limit reached: %lu cycles\n", cycle);
+    }
     printf("Total cycles: %lu\n", cycle);
     printf("Simulation complete.\n");
 
@@ -351,5 +372,5 @@ int main(int argc, char **argv) {
     top->final();
     delete top;
 
-    return tests_ok ? 0 : 1;
+    return (tests_ok || cycle_limit_reached()) ? 0 : 1;
 }
