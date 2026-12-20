@@ -12,6 +12,8 @@
 #   make wave       simulate the SoC and print the waveform location
 #   make synth      ECP5 synthesis resource/latch report (oss-cad-suite; real design)
 #   make synth-fit   ECP5 synthesis + P&R Fmax (cache-shrunk fit test)
+#   make dramsys_smoke  run all DRAMSys SoC smoke modes (cpu, npu, video,
+#                       doom_smoke); exits nonzero if any mode fails
 #   make clean      remove build artifacts and the VCD dump
 #
 #   Add PTM_C=1 to build with PTM-C in place of the systolic array (see below).
@@ -831,6 +833,20 @@ core_pta_gates:
 	    ./build/ptm_c/verilator_core/tb_core_verilator --tile ptm_c --pta \$$m \
 	      | tail -3; \
 	  done"
+
+# ---------------------------------------------------------------------------
+# DRAMSys SoC smoke modes: cpu, npu, video, doom_smoke
+# ---------------------------------------------------------------------------
+.PHONY: dramsys_smoke
+dramsys_smoke:
+	@if [ "$$(uname -s)" = "Linux" ]; then \
+	  bash sim/dramsys/run_soc_smoke_all.sh; \
+	elif command -v wsl.exe >/dev/null 2>&1; then \
+	  WSLENV="$${WSLENV:+$$WSLENV:}VERILATOR_BIN/p:VERILATOR_INC/p:VERILATOR_ROOT/p:DRAMSYS_ROOT/p:BUILD_DIR/p:CONFIG/p:JOBS" \
+	  wsl.exe -e bash sim/dramsys/run_soc_smoke_all.sh; \
+	else \
+	  bash sim/dramsys/run_soc_smoke_all.sh; \
+	fi
 
 # ---------------------------------------------------------------------------
 # Standalone NPU DPI shim for grxcp (pure C, no Verilator dependency)

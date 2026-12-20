@@ -132,6 +132,14 @@ exec </dev/null
 
 GEN_DIR="$BUILD_DIR/gen"
 RUN_DIR="$BUILD_DIR/run"
+# run_soc_smoke_all.sh builds once and reuses the harness for the other modes.
+if [ "${SOC_SMOKE_SKIP_BUILD:-0}" = "1" ]; then
+  if [ ! -x "$BUILD_DIR/tb_soc_dramsys" ]; then
+    echo "Built harness not found: $BUILD_DIR/tb_soc_dramsys" >&2
+    exit 1
+  fi
+  mkdir -p "$RUN_DIR"
+else
 rm -rf "$GEN_DIR"
 mkdir -p "$GEN_DIR" "$RUN_DIR"
 
@@ -230,6 +238,7 @@ g++ -std=c++17 -O1 -pthread \
   -L"$DRAMSYS_ROOT/build/lib" \
   -Wl,-rpath,"$DRAMSYS_ROOT/build/lib" \
   -ldramsys -lsystemc -lDRAMPower -lsqlite3
+fi
 
 ARGS=("$CONFIG" "$FIRMWARE" "$MODE")
 if [ -n "$MAX_CYCLES" ]; then ARGS+=(--max-cycles "$MAX_CYCLES"); fi

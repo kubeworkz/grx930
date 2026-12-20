@@ -266,6 +266,15 @@ MODE=doom_smoke \
 DRAMSYS_ROOT="$HOME/DRAMSys" bash sim/dramsys/run_soc_smoke.sh
 ```
 
+Run every DRAMSys smoke mode (`cpu`, `npu`, `video`, `doom_smoke`) with one
+command. It runs all four modes even if one fails, then exits nonzero if any
+mode failed:
+
+```sh
+cd /path/to/grx930/c930
+make dramsys_smoke
+```
+
 `VERILATOR_BIN` can also be a native Linux `verilator`. If it is the Windows
 `verilator_bin.exe`, run the script from WSL and keep `BUILD_DIR` on a drive
 visible to Windows (the default `c930/build/soc_dramsys_smoke` is). The script
