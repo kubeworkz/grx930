@@ -11,8 +11,11 @@ module tb_mmio_diag;
   always @(posedge clk) cycle <= cycle + 1;
 
   c930_soc_top #(.MAX_M(8), .MAX_K(16), .MAX_N(12)) dut (
-    .i_clk   (clk),
-    .i_rst_n (rst_n)
+    .i_clk      (clk),
+    .i_rst_n    (rst_n),
+    .i_key_valid(1'b0),
+    .i_key_data (32'd0),
+    .o_key_ready()
   );
 
   // ---- Monitor bridge FSM ----

@@ -4,8 +4,8 @@
 // 1 KB read-only Boot ROM. AXI4 full slave interface (read channel only).
 // Initialized from a hex file at synthesis time.
 //
-// Address space: 0x0001_0000 – 0x0001_03FF (1024 bytes), per BOOT_ROM_BASE in
-// c930_axi_crossbar.sv.  CPU1..CPU3 reset into it at 0x0001_0020/0060/00A0;
+// Address space: 0x1000_0000 – 0x1000_03FF (1024 bytes), per BOOT_ROM_BASE in
+// c930_axi_crossbar.sv.  CPU1..CPU3 reset into it at 0x1000_0020/0060/00A0;
 // CPU0 resets to 0x0000_0000 in DDR.
 // Data width: 64 bits (8 bytes per beat, 128 beats for full ROM)
 // Burst: INCR, configurable length
@@ -68,16 +68,16 @@ module c930_bootrom
   initial begin
     for (int i = 0; i < MEM_DEPTH; i++)
       rom[i] = '0;
-    // Built-in core-1 parking loop at entry 4 (byte 0x10020): poll the
+    // Built-in core-1 parking loop at entry 4 (ROM offset 0x20): poll the
     // CORE1_RELEASE register (0x4000_0FF4) and jump to the address the
-    // primary core writes there.  CPU1 resets to 0x10020 and must never
+    // primary core writes there.  CPU1 resets to 0x1000_0020 and must never
     // run the CPU0 firmware; the defaults stand unless the hex file
     // provides its own words 4-7.
-    //   0x10020: nop              (first-instruction slip-buffer)
-    //   0x10024: lui  x5, 0x40001  x5 = 0x4000_1000
-    //   0x10028: lw   x6, -12(x5)  x6 = RELEASE (0x4000_0FF4 = 0x1000-0xC)
-    //   0x1002C: beq  x6, x0, -8   loop to 0x10024 while RELEASE == 0
-    //   0x10030: jalr x0, x6, 0    jump to RELEASE (worker entry address)
+    //   0x0020: nop              (first-instruction slip-buffer)
+    //   0x0024: lui  x5, 0x40001  x5 = 0x4000_1000
+    //   0x0028: lw   x6, -12(x5)  x6 = RELEASE (0x4000_0FF4 = 0x1000-0xC)
+    //   0x002C: beq  x6, x0, -8   loop to 0x0024 while RELEASE == 0
+    //   0x0030: jalr x0, x6, 0    jump to RELEASE (worker entry address)
     //
     // NOTE: +0xFF4 (4084) does not fit a signed 12-bit I-immediate, so the
     // RELEASE load uses lui 0x40001 + lw -12 instead of lui 0x40000 + lw
@@ -85,23 +85,23 @@ module c930_bootrom
     //
     // PACKED layout: the I-cache fills 32-bit words contiguously, so each
     // 64-bit ROM entry must hold TWO instructions -- [31:0] at byte
-    // address 0x10000+8*i, [63:32] at 0x10000+8*i+4.  One zero-extended
+    // offset 8*i, [63:32] at offset 8*i+4.  One zero-extended
     // instruction per entry left a zero gap at every other word, which
     // CPU1 decoded as compressed zeroes and walked off into the firmware.
     // All three worker park loops poll their RELEASE register at a LOW rate
     // (a ~4K-cycle idle delay between polls) so idle harts don't saturate the
     // shared MMIO bridge while parked -- three tight poll loops would triple
     // the bridge traffic and slow every other core's MMIO access.
-    //   0x10020: nop
-    //   0x10024: lui  x5, 0x40001     x5 = 0x4000_1000
-    //   0x10028: lw   x6, -12(x5)     x6 = RELEASE1 (0x4000_0FF4 = 0x1000-12)
-    //   0x1002C: beq  x6, x0, +8      -> sleep (0x10034) while RELEASE == 0
-    //   0x10030: jalr x0, x6, 0       jump to RELEASE (worker entry)
-    //   0x10034: addi x7, x0, 256     x7 = 256  (sleep counter)
-    //   0x10038: addi x7, x7, -1      (idle loop)
-    //   0x1003C: bne  x7, x0, -4      loop to 0x10038
-    //   0x10040: jal  x0, -24         back to poll (0x10028)
-    //   0x10044: nop
+    //   0x0020: nop
+    //   0x0024: lui  x5, 0x40001     x5 = 0x4000_1000
+    //   0x0028: lw   x6, -12(x5)     x6 = RELEASE1 (0x4000_0FF4 = 0x1000-12)
+    //   0x002C: beq  x6, x0, +8      -> sleep (0x0034) while RELEASE == 0
+    //   0x0030: jalr x0, x6, 0       jump to RELEASE (worker entry)
+    //   0x0034: addi x7, x0, 256     x7 = 256  (sleep counter)
+    //   0x0038: addi x7, x7, -1      (idle loop)
+    //   0x003C: bne  x7, x0, -4      loop to 0x0038
+    //   0x0040: jal  x0, -24         back to poll (0x0028)
+    //   0x0044: nop
     // The ~800-cycle gap between polls keeps an idle hart from saturating
     // the shared MMIO bridge while parked (three tight poll loops would
     // triple the bridge traffic and slow every other core's MMIO), while
@@ -111,14 +111,14 @@ module c930_bootrom
     rom[6]  = 64'h1000_0393_0003_0067;
     rom[7]  = 64'hFE03_9EE3_FFF3_8393;
     rom[8]  = 64'h0000_0013_FE9F_F06F;
-    // CPU2 parking loop at entry 12 (byte 0x10060): same shape, polls
+    // CPU2 parking loop at entry 12 (ROM offset 0x60): same shape, polls
     // CORE2_RELEASE (0x4000_0FF8 = 0x1000-8) via lw x6, -8(x5).
     rom[12] = 64'h4000_12B7_0000_0013;
     rom[13] = 64'h0003_0463_FF82_A303;
     rom[14] = 64'h1000_0393_0003_0067;
     rom[15] = 64'hFE03_9EE3_FFF3_8393;
     rom[16] = 64'h0000_0013_FE9F_F06F;
-    // CPU3 parking loop at entry 20 (byte 0x100A0): same shape, polls
+    // CPU3 parking loop at entry 20 (ROM offset 0xA0): same shape, polls
     // CORE3_RELEASE (0x4000_0FFC = 0x1000-4) via lw x6, -4(x5).
     rom[20] = 64'h4000_12B7_0000_0013;
     rom[21] = 64'h0003_0463_FFC2_A303;

@@ -5,7 +5,10 @@ module tb_perf_trace;
   always #5 clk = ~clk;
   always @(posedge clk) cycle <= cycle + 1;
 
-  c930_soc_top #(.MAX_M(8), .MAX_K(16), .MAX_N(12)) dut (.i_clk(clk), .i_rst_n(rst_n));
+  c930_soc_top #(.MAX_M(8), .MAX_K(16), .MAX_N(12)) dut (
+    .i_clk(clk), .i_rst_n(rst_n),
+    .i_key_valid(1'b0), .i_key_data(32'd0), .o_key_ready()
+  );
 
   // Load firmware hex (32-bit word hex -> 8-bit byte DDR)
   logic [31:0] img [0:1023];

@@ -44,6 +44,7 @@ module tb_npu_tile;
     .MEM_BYTES (MEM_BYTES)
   ) dut (
     .i_clk(clk), .i_rst_n(rst_n),
+    .i_key_valid(1'b0), .i_key_data(32'd0), .o_key_ready(),
     .o_npu_busy(o_npu_busy), .o_npu_done(o_npu_done),
     .o_npu_error(o_npu_error), .o_npu_irq(o_npu_irq)
   );

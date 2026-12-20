@@ -6,7 +6,7 @@
 //   * riscv_core_top       : CPU0 (RV64IMAC, 5-stage in-order, I/D caches),
 //                            resets to 0x0000_0000 in DDR
 //   * riscv_core_top (x3)  : CPU1..CPU3, reset into Boot ROM parking loops at
-//                            0x0001_0020 / 0x0001_0060 / 0x0001_00A0
+//                            0x1000_0020 / 0x1000_0060 / 0x1000_00A0
 //   * c930_npu_top (x2)    : NPU0/NPU1 (AXI4-Lite CSR + AXI4 full DMA)
 //   * c930_axi_cache_adapter (x4) : CPU cache-line ports → AXI4 full master
 //   * c930_axi_crossbar    : 4-master × 4-slave AXI4 shared-bus crossbar
@@ -15,14 +15,16 @@
 //   * c930_bootrom         : 1 KB boot ROM (AXI4 full slave, read-only)
 //   * c930_ddr             : unified DDR (AXI4 full slave)
 //   * c930_uart            : 16550-compatible UART (AXI4-Lite slave)
+//   * c930_video           : virtual display controller (AXI4-Lite slave)
+//   * c930_keyboard        : host keyboard event FIFO (AXI4-Lite slave)
 //   * c930_mmio_bridge     : CPU uncached MMIO → NPU AXI4-Lite CSR
 //
 // Memory map (byte addressed).  Two decoders, two views -- see
 // doc/c930_architecture.md section 2.
 //
 // AXI4 crossbar (CPU caches, NPU DMA):
-//   0x0000_0000 .. 0x0000_FFFF : DDR (code + data + NPU A/B/C buffers)
-//   0x0001_0000 .. 0x0001_03FF : Boot ROM (1 KB, read-only)
+//   0x0000_0000 .. 0x0FFF_FFFF : DDR (code + data + NPU A/B/C buffers)
+//   0x1000_0000 .. 0x1000_03FF : Boot ROM (1 KB, read-only)
 //   0x4000_1000 .. 0x4000_100F : UART (16550, AXI4-Lite)
 //   0x4000_0000 .. 0x4000_FFFF : MMIO -- SLVERR stub, reaches no peripheral
 //
@@ -33,6 +35,8 @@
 //   0x4000_0FF0                : HART_ID (bridge-intercepted)
 //   0x4000_0FF4/8/C            : CORE1/2/3_RELEASE (bridge-intercepted)
 //   0x4000_1000 .. 0x4000_1FFF : UART (16550, AXI4-Lite)
+//   0x4000_2000 .. 0x4000_2FFF : Video controller (AXI4-Lite)
+//   0x4000_3000 .. 0x4000_3FFF : Keyboard event FIFO (AXI4-Lite)
 //   0x4000_4000 .. 0x4000_4FFF : APLIC
 //
 // The CPU's data cache issues uncached MMIO transactions for addresses at or
@@ -50,6 +54,8 @@ module c930_soc_top
   parameter int MAX_M    = 8,
   parameter int MAX_K    = 16,
   parameter int MAX_N    = 12,
+  // Size of the internal behavioral DDR model. The crossbar decodes a 256 MB
+  // DDR window; external DDR (DRAMSys, DDR3L) can use the full window.
   parameter int MEM_BYTES = 65536,
   parameter int CLK_DIV  = 1,
   // Shared L2 geometry.  Default 64 KB (512 sets x 4 ways x 32 B).  Tests can
@@ -89,6 +95,20 @@ module c930_soc_top
   // ---- UART ----
   output logic o_uart_txd,
   input  logic i_uart_rxd,
+
+  // ---- Host keyboard event injection ----
+  input  logic        i_key_valid,
+  input  logic [31:0] i_key_data,
+  output logic        o_key_ready,
+
+  // ---- Video status for the simulation host ----
+  output logic        o_video_enable,
+  output logic [31:0] o_video_fb_base,
+  output logic [31:0] o_video_palette_base,
+  output logic [15:0] o_video_width,
+  output logic [15:0] o_video_height,
+  output logic [15:0] o_video_stride,
+  output logic [31:0] o_video_frame_count,
 
   // ---- DDR testbench preload port (active only when USE_TB_PRELOAD=1) ----
   input  logic        i_tb_wr_en,
@@ -1237,6 +1257,34 @@ module c930_soc_top
   logic [1:0]   aplic_rresp;
   logic         aplic_rvalid, aplic_rready;
 
+  // Video controller AXI4-Lite signals (from MMIO bridge address-decode mux)
+  logic [31:0]  vid_awaddr;
+  logic         vid_awvalid, vid_awready;
+  logic [31:0]  vid_wdata;
+  logic [3:0]   vid_wstrb;
+  logic         vid_wvalid, vid_wready;
+  logic [1:0]   vid_bresp;
+  logic         vid_bvalid, vid_bready;
+  logic [31:0]  vid_araddr;
+  logic         vid_arvalid, vid_arready;
+  logic [31:0]  vid_rdata;
+  logic [1:0]   vid_rresp;
+  logic         vid_rvalid, vid_rready;
+
+  // Keyboard event FIFO AXI4-Lite signals (from MMIO bridge address-decode mux)
+  logic [31:0]  kbd_awaddr;
+  logic         kbd_awvalid, kbd_awready;
+  logic [31:0]  kbd_wdata;
+  logic [3:0]   kbd_wstrb;
+  logic         kbd_wvalid, kbd_wready;
+  logic [1:0]   kbd_bresp;
+  logic         kbd_bvalid, kbd_bready;
+  logic [31:0]  kbd_araddr;
+  logic         kbd_arvalid, kbd_arready;
+  logic [31:0]  kbd_rdata;
+  logic [1:0]   kbd_rresp;
+  logic         kbd_rvalid, kbd_rready;
+
   // IRQ source nets: UART level (to APLIC src3) and APLIC muxed output (to CPUs)
   logic uart_irq;
   logic aplic_irq;
@@ -1397,7 +1445,7 @@ module c930_soc_top
   );
 
   // =========================================================================
-  // S1: Unified DDR (AXI4 full slave, 64 KB)
+  // S1: Unified DDR (AXI4 full slave, MEM_BYTES model behind 256 MB window)
   //
   // =========================================================================
   // Shared L2 (64 KB, 4-way) + coherence directory, inserted between the
@@ -1711,7 +1759,71 @@ module c930_soc_top
   assign aplic_bid    = '0;
   assign aplic_rid    = '0;
 
+  // =========================================================================
+  // Virtual display controller (0x4000_2000, from MMIO bridge mux)
+  // =========================================================================
+  c930_video u_video (
+    .i_clk                (core_clk),
+    .i_rst_n              (core_rst_n),
 
+    .o_video_enable       (o_video_enable),
+    .o_video_fb_base      (o_video_fb_base),
+    .o_video_palette_base (o_video_palette_base),
+    .o_video_width        (o_video_width),
+    .o_video_height       (o_video_height),
+    .o_video_stride       (o_video_stride),
+    .o_video_frame_count  (o_video_frame_count),
+
+    .s_axi_awaddr  (vid_awaddr),
+    .s_axi_awvalid (vid_awvalid),
+    .s_axi_awready (vid_awready),
+    .s_axi_wdata   (vid_wdata),
+    .s_axi_wstrb   (vid_wstrb),
+    .s_axi_wvalid  (vid_wvalid),
+    .s_axi_wready  (vid_wready),
+    .s_axi_bresp   (vid_bresp),
+    .s_axi_bvalid  (vid_bvalid),
+    .s_axi_bready  (vid_bready),
+    .s_axi_araddr  (vid_araddr),
+    .s_axi_arvalid (vid_arvalid),
+    .s_axi_arready (vid_arready),
+    .s_axi_rdata   (vid_rdata),
+    .s_axi_rresp   (vid_rresp),
+    .s_axi_rvalid  (vid_rvalid),
+    .s_axi_rready  (vid_rready)
+  );
+
+  // =========================================================================
+  // Host keyboard event FIFO (0x4000_3000, from MMIO bridge mux)
+  // =========================================================================
+  c930_keyboard #(
+    .FIFO_DEPTH (16)
+  ) u_keyboard (
+    .i_clk       (core_clk),
+    .i_rst_n     (core_rst_n),
+
+    .i_key_valid (i_key_valid),
+    .i_key_data  (i_key_data),
+    .o_key_ready (o_key_ready),
+
+    .s_axi_awaddr  (kbd_awaddr),
+    .s_axi_awvalid (kbd_awvalid),
+    .s_axi_awready (kbd_awready),
+    .s_axi_wdata   (kbd_wdata),
+    .s_axi_wstrb   (kbd_wstrb),
+    .s_axi_wvalid  (kbd_wvalid),
+    .s_axi_wready  (kbd_wready),
+    .s_axi_bresp   (kbd_bresp),
+    .s_axi_bvalid  (kbd_bvalid),
+    .s_axi_bready  (kbd_bready),
+    .s_axi_araddr  (kbd_araddr),
+    .s_axi_arvalid (kbd_arvalid),
+    .s_axi_arready (kbd_arready),
+    .s_axi_rdata   (kbd_rdata),
+    .s_axi_rresp   (kbd_rresp),
+    .s_axi_rvalid  (kbd_rvalid),
+    .s_axi_rready  (kbd_rready)
+  );
 
   // =========================================================================
   // CPU
@@ -1761,11 +1873,11 @@ module c930_soc_top
   );
 
   // =========================================================================
-  // CPU1 (second core; boots at boot ROM 0x10020 = idle loop in boot.hex,
-  // so it never touches DDR/MMIO until dual-core firmware is loaded)
+  // CPU1 (second core; boots at boot ROM 0x1000_0020 = parking loop in
+  // boot.hex, so it never touches DDR/MMIO until dual-core firmware is loaded)
   // =========================================================================
   riscv_core_top #(
-    .CORE_RESET_PC (64'h0001_0020)
+    .CORE_RESET_PC (64'h1000_0020)
   ) u_cpu1 (
     .i_riscv_core_clk                  (core_clk),
     .i_riscv_core_rst_n                (core_rst_n),
@@ -1811,12 +1923,12 @@ module c930_soc_top
   );
 
   // =========================================================================
-  // CPU2 (third core; boots at boot ROM 0x10060 = parking loop polling
+  // CPU2 (third core; boots at boot ROM 0x1000_0060 = parking loop polling
   // CORE2_RELEASE @ 0x4000_0FF8, so it never touches DDR/MMIO until the
   // 4-core firmware releases it)
   // =========================================================================
   riscv_core_top #(
-    .CORE_RESET_PC (64'h0001_0060)
+    .CORE_RESET_PC (64'h1000_0060)
   ) u_cpu2 (
     .i_riscv_core_clk                  (core_clk),
     .i_riscv_core_rst_n                (core_rst_n),
@@ -1862,11 +1974,11 @@ module c930_soc_top
   );
 
   // =========================================================================
-  // CPU3 (fourth core; boots at boot ROM 0x100A0 = parking loop polling
+  // CPU3 (fourth core; boots at boot ROM 0x1000_00A0 = parking loop polling
   // CORE3_RELEASE @ 0x4000_0FFC)
   // =========================================================================
   riscv_core_top #(
-    .CORE_RESET_PC (64'h0001_00A0)
+    .CORE_RESET_PC (64'h1000_00A0)
   ) u_cpu3 (
     .i_riscv_core_clk                  (core_clk),
     .i_riscv_core_rst_n                (core_rst_n),
@@ -2294,16 +2406,21 @@ module c930_soc_top
   );
 
   // ---- Address decode mux ----
-  // Route MMIO bridge output to NPU0 CSR, NPU1 CSR, UART, or APLIC.
+  // Route MMIO bridge output to NPU0 CSR, NPU1 CSR, UART, video, keyboard,
+  // or APLIC.
   //   0x4000_0000-0x4000_003F  → NPU0 CSR
   //   0x4000_0040-0x4000_007F  → NPU1 CSR
   //   0x4000_1000-0x4000_1FFF  → UART
+  //   0x4000_2000-0x4000_2FFF  → Video controller
+  //   0x4000_3000-0x4000_3FFF  → Keyboard event FIFO
   //   0x4000_4000-0x4000_4FFF  → APLIC
   // ---- Address decode mux (write side: decodes the write address) ----
   wire w_to_uart  = (mmio_awaddr_raw[31:12] == 20'h40001);
+  wire w_to_video = (mmio_awaddr_raw[31:12] == 20'h40002);
+  wire w_to_kbd   = (mmio_awaddr_raw[31:12] == 20'h40003);
   wire w_to_aplic = (mmio_awaddr_raw[31:12] == 20'h40004);
   wire w_to_npu1  = ENABLE_NPU1 && (mmio_awaddr_raw[31:6]  == 26'h1000001);   // 0x4000_0040-0x4000_007F
-  wire w_to_npu0  = ~w_to_uart & ~w_to_npu1 & ~w_to_aplic;  // default: NPU0
+  wire w_to_npu0  = ~w_to_uart & ~w_to_video & ~w_to_kbd & ~w_to_npu1 & ~w_to_aplic;  // default: NPU0
 
   // ---- Address decode mux (read side: decodes the READ address) ----
   // Reads must decode off the read address, NOT the write address.  The write
@@ -2311,9 +2428,11 @@ module c930_soc_top
   // with it silently steered APLIC/NPU1/UART reads to NPU0 (the default) --
   // which is exactly what happened to the APLIC claim/status reads.
   wire r_to_uart  = (mmio_araddr_raw[31:12] == 20'h40001);
+  wire r_to_video = (mmio_araddr_raw[31:12] == 20'h40002);
+  wire r_to_kbd   = (mmio_araddr_raw[31:12] == 20'h40003);
   wire r_to_aplic = (mmio_araddr_raw[31:12] == 20'h40004);
   wire r_to_npu1  = ENABLE_NPU1 && (mmio_araddr_raw[31:6]  == 26'h1000001);   // 0x4000_0040-0x4000_007F
-  wire r_to_npu0  = ~r_to_uart & ~r_to_npu1 & ~r_to_aplic;  // default: NPU0
+  wire r_to_npu0  = ~r_to_uart & ~r_to_video & ~r_to_kbd & ~r_to_npu1 & ~r_to_aplic;  // default: NPU0
 
   // NPU0 CSR (backward compat)
   assign csr_awaddr  = mmio_awaddr_raw;
@@ -2372,36 +2491,75 @@ module c930_soc_top
   assign aplic_arvalid = mmio_arvalid_raw & r_to_aplic;
   assign aplic_rready  = mmio_rready_raw & r_to_aplic;
 
-  // Mux responses back to bridge (4 targets: NPU0, NPU1, UART, APLIC)
-  logic [1:0] sel_r;
-  localparam logic [1:0] SEL_NPU0 = 2'd0, SEL_NPU1 = 2'd1, SEL_UART = 2'd2, SEL_APLIC = 2'd3;
+  // Video controller AXI4-Lite signals (active when w_to_video / r_to_video)
+  assign vid_awaddr  = mmio_awaddr_raw;
+  assign vid_awvalid = mmio_awvalid_raw & w_to_video;
+  assign vid_wdata   = mmio_wdata_raw;
+  assign vid_wstrb   = mmio_wstrb_raw;
+  assign vid_wvalid  = mmio_wvalid_raw & w_to_video;
+  assign vid_bready  = mmio_bready_raw & w_to_video;
+
+  assign vid_araddr  = mmio_araddr_raw;
+  assign vid_arvalid = mmio_arvalid_raw & r_to_video;
+  assign vid_rready  = mmio_rready_raw & r_to_video;
+
+  // Keyboard event FIFO AXI4-Lite signals (active when w_to_kbd / r_to_kbd)
+  assign kbd_awaddr  = mmio_awaddr_raw;
+  assign kbd_awvalid = mmio_awvalid_raw & w_to_kbd;
+  assign kbd_wdata   = mmio_wdata_raw;
+  assign kbd_wstrb   = mmio_wstrb_raw;
+  assign kbd_wvalid  = mmio_wvalid_raw & w_to_kbd;
+  assign kbd_bready  = mmio_bready_raw & w_to_kbd;
+
+  assign kbd_araddr  = mmio_araddr_raw;
+  assign kbd_arvalid = mmio_arvalid_raw & r_to_kbd;
+  assign kbd_rready  = mmio_rready_raw & r_to_kbd;
+
+  // Mux responses back to bridge (6 targets: NPU0, NPU1, UART, video,
+  // keyboard, APLIC)
+  logic [2:0] sel_r;
+  localparam logic [2:0] SEL_NPU0 = 3'd0, SEL_NPU1 = 3'd1, SEL_UART = 3'd2,
+                         SEL_APLIC = 3'd3, SEL_VIDEO = 3'd4, SEL_KEYBOARD = 3'd5;
   always_ff @(posedge core_clk or negedge core_rst_n) begin
     if (!core_rst_n)
       sel_r <= SEL_NPU0;
     else if (mmio_arvalid_raw && mmio_arready_raw)
-      sel_r <= r_to_aplic ? SEL_APLIC : r_to_uart ? SEL_UART : r_to_npu1 ? SEL_NPU1 : SEL_NPU0;
+      sel_r <= r_to_kbd ? SEL_KEYBOARD : r_to_video ? SEL_VIDEO :
+               r_to_aplic ? SEL_APLIC : r_to_uart ? SEL_UART :
+               r_to_npu1 ? SEL_NPU1 : SEL_NPU0;
   end
 
   // Write response mux (combinational, use current write address decode)
-  assign mmio_awready_raw = w_to_aplic ? aplic_awready : w_to_uart ? uart_awready :
+  assign mmio_awready_raw = w_to_kbd ? kbd_awready : w_to_video ? vid_awready :
+                            w_to_aplic ? aplic_awready : w_to_uart ? uart_awready :
                             w_to_npu1 ? csr1_awready : csr_awready;
-  assign mmio_wready_raw  = w_to_aplic ? aplic_wready  : w_to_uart ? uart_wready  :
+  assign mmio_wready_raw  = w_to_kbd ? kbd_wready : w_to_video ? vid_wready :
+                            w_to_aplic ? aplic_wready  : w_to_uart ? uart_wready  :
                             w_to_npu1 ? csr1_wready  : csr_wready;
-  assign mmio_bresp_raw   = w_to_aplic ? aplic_bresp   : w_to_uart ? uart_bresp   :
+  assign mmio_bresp_raw   = w_to_kbd ? kbd_bresp : w_to_video ? vid_bresp :
+                            w_to_aplic ? aplic_bresp   : w_to_uart ? uart_bresp   :
                             w_to_npu1 ? csr1_bresp   : csr_bresp;
-  assign mmio_bvalid_raw  = w_to_aplic ? aplic_bvalid  : w_to_uart ? uart_bvalid  :
+  assign mmio_bvalid_raw  = w_to_kbd ? kbd_bvalid : w_to_video ? vid_bvalid :
+                            w_to_aplic ? aplic_bvalid  : w_to_uart ? uart_bvalid  :
                             w_to_npu1 ? csr1_bvalid  : csr_bvalid;
   // Read arready mux (use current READ address decode)
-  assign mmio_arready_raw = r_to_aplic ? aplic_arready : r_to_uart ? uart_arready :
+  assign mmio_arready_raw = r_to_kbd ? kbd_arready : r_to_video ? vid_arready :
+                            r_to_aplic ? aplic_arready : r_to_uart ? uart_arready :
                             r_to_npu1 ? csr1_arready : csr_arready;
   // Read response mux (uses registered sel_r for correct data return)
-  assign mmio_rdata_raw   = (sel_r == SEL_APLIC) ? aplic_rdata[31:0] :
+  assign mmio_rdata_raw   = (sel_r == SEL_KEYBOARD) ? kbd_rdata :
+                            (sel_r == SEL_VIDEO) ? vid_rdata :
+                            (sel_r == SEL_APLIC) ? aplic_rdata[31:0] :
                             (sel_r == SEL_UART) ? uart_rdata[31:0] :
                             (sel_r == SEL_NPU1) ? csr1_rdata : csr_rdata;
-  assign mmio_rresp_raw   = (sel_r == SEL_APLIC) ? aplic_rresp :
+  assign mmio_rresp_raw   = (sel_r == SEL_KEYBOARD) ? kbd_rresp :
+                            (sel_r == SEL_VIDEO) ? vid_rresp :
+                            (sel_r == SEL_APLIC) ? aplic_rresp :
                             (sel_r == SEL_UART) ? uart_rresp  :
                             (sel_r == SEL_NPU1) ? csr1_rresp  : csr_rresp;
-  assign mmio_rvalid_raw  = (sel_r == SEL_APLIC) ? aplic_rvalid :
+  assign mmio_rvalid_raw  = (sel_r == SEL_KEYBOARD) ? kbd_rvalid :
+                            (sel_r == SEL_VIDEO) ? vid_rvalid :
+                            (sel_r == SEL_APLIC) ? aplic_rvalid :
                             (sel_r == SEL_UART) ? uart_rvalid :
                             (sel_r == SEL_NPU1) ? csr1_rvalid : csr_rvalid;
 

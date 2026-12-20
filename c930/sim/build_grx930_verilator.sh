@@ -62,6 +62,8 @@ SOC_FULL_RTL="$NPU_RTL \
   rtl/c930_axi_cache_adapter.sv \
   rtl/c930_bootrom.sv \
   rtl/c930_uart.sv \
+  rtl/c930_video.sv \
+  rtl/c930_keyboard.sv \
   rtl/c930_aplic.sv \
   rtl/c930_mmio_arb.sv"
 

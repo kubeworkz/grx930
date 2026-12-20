@@ -6,7 +6,9 @@
 // The testbench preloads eight 64-bit words at 0x9000 in DRAMSys backing
 // memory. The CPU loads them through the SoC fabric, writes XORed copies to
 // 0x8800, does byte and word stores at 0x8F40/0x8F48 to exercise partial
-// strobes, then writes a checksum and PASS marker at 0x8F00.
+// strobes, checks the widened DDR window at 0x0001_0000 (old Boot ROM
+// address) and 0x0080_0000/0x0080_0100, then writes a checksum and PASS
+// marker at 0x8F00.
 
         .section .text
         .globl _start
@@ -37,6 +39,28 @@ _start:
         li      a1, 0x5A5A1234
         sw      a1, 0(t0)
 
+        // Widened DDR window: the old Boot ROM address is now DRAM, and
+        // 0x0080_0000 lies well above the old 64 KB limit.
+        li      t0, 0x00010000
+        li      t1, 0x1122334455667788
+        sd      t1, 0(t0)
+        ld      a1, 0(t0)
+        bne     a1, t1, fail
+
+        li      t0, 0x00800000
+        li      t1, 0x99AABBCCDDEEFF00
+        sd      t1, 0(t0)
+        ld      a1, 0(t0)
+        bne     a1, t1, fail
+
+        // Read the sentinel the testbench preloads at 0x0080_0100.
+        li      t0, 0x00800100
+        ld      a1, 0(t0)
+        li      t2, 0x0123456789ABCDEF
+        xor     a2, a1, t2
+        li      t0, 0x8F20
+        sd      a2, 0(t0)
+
         li      t0, 0x8F00
         li      a1, 0x534F4353          // "SOCS"
         sd      a1, 0(t0)
@@ -46,3 +70,12 @@ _start:
 
 2:
         j       2b
+
+fail:
+        li      t0, 0x8F00
+        li      a1, 0x534F4353          // "SOCS"
+        sd      a1, 0(t0)
+        li      a1, 0x4641494C          // "FAIL"
+        sd      a1, 16(t0)
+3:
+        j       3b

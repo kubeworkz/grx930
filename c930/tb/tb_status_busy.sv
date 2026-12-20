@@ -19,6 +19,9 @@ module tb_status_busy;
   ) dut (
     .i_clk     (clk),
     .i_rst_n   (rst_n),
+    .i_key_valid(1'b0),
+    .i_key_data (32'd0),
+    .o_key_ready(),
     .o_npu_busy(npu_busy_out),
     .o_npu_done(npu_done_out),
     .o_npu_error(npu_error_out),

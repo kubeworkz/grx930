@@ -10,8 +10,8 @@
 //   M3: CPU1 bus arb (CPU1 I/D caches, via c930_axi_dma_arb)
 //
 // Slaves (address-decoded):
-//   S0: Boot ROM   (0x0001_0000 – 0x0001_03FF, 1 KB, read-only)
-//   S1: DDR        (0x0000_0000 – 0x0000_FFFF, 64 KB)
+//   S0: Boot ROM   (0x1000_0000 – 0x1000_03FF, 1 KB, read-only)
+//   S1: DDR        (0x0000_0000 – 0x0FFF_FFFF, 256 MB window)
 //   S2: MMIO       (0x4000_0000 – 0x4000_FFFF, 64 KB) -- SLVERR stub in
 //                  c930_soc_top; peripheral CSRs are reached only through the
 //                  CPU's uncached MMIO bridge, never through this port.
@@ -294,9 +294,9 @@ module c930_axi_crossbar
   // =========================================================================
   // Returns slave index for a given byte address.
   localparam logic [63:0] DDR_BASE      = 64'h0000_0000;
-  localparam logic [63:0] DDR_END       = 64'h0000_FFFF;
-  localparam logic [63:0] BOOT_ROM_BASE = 64'h0001_0000;
-  localparam logic [63:0] BOOT_ROM_END  = 64'h0001_03FF;
+  localparam logic [63:0] DDR_END       = 64'h0FFF_FFFF;
+  localparam logic [63:0] BOOT_ROM_BASE = 64'h1000_0000;
+  localparam logic [63:0] BOOT_ROM_END  = 64'h1000_03FF;
   localparam logic [63:0] MMIO_BASE     = 64'h4000_0000;
   localparam logic [63:0] MMIO_END      = 64'h4000_FFFF;
   localparam logic [63:0] UART_BASE     = 64'h4000_1000;

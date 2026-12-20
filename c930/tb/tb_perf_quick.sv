@@ -18,8 +18,11 @@ module tb_perf_quick;
     .MAX_K(16),
     .MAX_N(12)
   ) dut (
-    .i_clk   (clk),
-    .i_rst_n (rst_n)
+    .i_clk      (clk),
+    .i_rst_n    (rst_n),
+    .i_key_valid(1'b0),
+    .i_key_data (32'd0),
+    .o_key_ready()
   );
 
   // ---- Load firmware hex (32-bit word hex -> 8-bit byte DDR) ----

@@ -24,6 +24,20 @@ module c930_soc_axi_verilator #(
   input  logic i_uart_rxd,
   output logic o_uart_txd,
 
+  // ---- Host keyboard event injection ----
+  input  logic        i_key_valid,
+  input  logic [31:0] i_key_data,
+  output logic        o_key_ready,
+
+  // ---- Video status for the simulation host ----
+  output logic        o_video_enable,
+  output logic [31:0] o_video_fb_base,
+  output logic [31:0] o_video_palette_base,
+  output logic [15:0] o_video_width,
+  output logic [15:0] o_video_height,
+  output logic [15:0] o_video_stride,
+  output logic [31:0] o_video_frame_count,
+
   // ---- External DDR AXI4 master ----
   output logic [3:0]   m_ddr_awid,
   output logic [63:0]  m_ddr_awaddr,
@@ -81,6 +95,16 @@ module c930_soc_axi_verilator #(
     .o_npu1_irq    (),
     .o_uart_txd    (o_uart_txd),
     .i_uart_rxd    (i_uart_rxd),
+    .i_key_valid   (i_key_valid),
+    .i_key_data    (i_key_data),
+    .o_key_ready   (o_key_ready),
+    .o_video_enable       (o_video_enable),
+    .o_video_fb_base      (o_video_fb_base),
+    .o_video_palette_base (o_video_palette_base),
+    .o_video_width        (o_video_width),
+    .o_video_height       (o_video_height),
+    .o_video_stride       (o_video_stride),
+    .o_video_frame_count  (o_video_frame_count),
     .i_tb_wr_en    (1'b0),
     .i_tb_wr_addr  (32'b0),
     .i_tb_wr_data  (8'b0),

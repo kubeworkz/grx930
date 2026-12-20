@@ -69,9 +69,23 @@ modules against the public DDR4 DRAMSys config:
 - `MODE=cpu` (default) runs the CPU DDR smoke firmware. It loads eight 64-bit
   input words at `0x9000`, writes XORed copies to `0x8800`, does byte and word
   stores at `0x8F40`/`0x8F48` to exercise partial `WSTRB`, then writes a
-  checksum and PASS marker at `0x8F00`. The harness checks the DRAMSys backing
-  store for the output words, checksum, PASS marker, and untouched bytes
-  around the partial stores.
+  checksum and PASS marker at `0x8F00`. It also writes and reads the widened
+  DDR window at `0x0001_0000` (the old Boot ROM address) and `0x0080_0000`,
+  and reads the preloaded word at `0x0080_0100`. The harness checks the
+  DRAMSys backing store for the output words, checksum, PASS marker,
+  untouched bytes around the partial stores, and the high DRAM values.
+- `MODE=video` runs the virtual display and keyboard smoke firmware. The
+  firmware fills a 64x32 8-bit-index framebuffer at `0x0002_0000` with 8 colour
+  bands, loads a 16-entry `0x00RRGGBB` palette at `0x0001_FC00`, and enables
+  the video controller at `0x4000_2000`. It publishes the first frame by
+  writing `FRAME`, then polls the keyboard controller at `0x4000_3000`.
+  The harness injects three host key events (`'A'` pressed, `'A'` released,
+  extended key `0x74` pressed) after frame 0 is visible. Each event draws an
+  8x8 block at x=8, 16, 24 and publishes a new frame. The harness dumps each
+  frame to `frame_0.ppm` ... `frame_3.ppm` in the run directory, decodes the
+  palette from DRAMSys memory, and checks every pixel of all four frames, the
+  palette entries, the frame count readback, and the key log at `0x8F30`.
+  Firmware writes the `VIDK` tag and `PASS` marker at `0x8F00`.
 - `MODE=npu` runs the NPU GEMM smoke firmware. The NPU computes a `3x3x12`
   INT8 GEMM with A at `0xA000`, B at `0xA030`, and C at `0xA078`. The harness
   preloads A and B in DRAMSys backing memory, computes the reference C matrix
@@ -107,6 +121,8 @@ can run without that license.
   firmware source and byte-addressed Verilog hex image.
 - `firmware/soc_npu_gemm_smoke.S`, `firmware/soc_npu_gemm_smoke.hex`: NPU GEMM
   smoke test firmware source and byte-addressed Verilog hex image.
+- `firmware/soc_video_keyboard.S`, `firmware/soc_video_keyboard.hex`: virtual
+  display and host keyboard smoke test firmware source and hex image.
 - `firmware/bin2hex.py`: converts a raw firmware binary to the byte-addressed
   hex format used by the smoke harness.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
@@ -176,7 +192,8 @@ DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh
 The script prints `[tb] PASS` and exits 0 when all checks pass. Use
 `BUILD_DIR=/tmp/grx930-bridge-build` to keep the binary out of the worktree.
 
-Run the SoC smoke test (CPU mode is the default, NPU mode uses `MODE=npu`):
+Run the SoC smoke test (CPU mode is the default; NPU mode uses `MODE=npu`,
+video and keyboard mode uses `MODE=video`):
 
 ```sh
 cd /path/to/grx930/c930
@@ -199,7 +216,7 @@ Regenerate the firmware hex images with the xPack RISC-V toolchain:
 ```sh
 cd /path/to/grx930/c930
 TC=toolchain/xpack-riscv-none-elf-gcc-15.2.0-1/bin
-for name in soc_ddr_smoke soc_npu_gemm_smoke; do
+for name in soc_ddr_smoke soc_npu_gemm_smoke soc_video_keyboard; do
   $TC/riscv-none-elf-gcc -march=rv64imac -mabi=lp64 -nostdlib -nostartfiles \
     -Wl,-Ttext=0x0 -Wl,--build-id=none \
     -o /tmp/$name.elf sim/dramsys/firmware/$name.S

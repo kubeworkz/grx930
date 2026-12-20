@@ -6,10 +6,13 @@
 // TLM socket connects to DRAMSys. Firmware is loaded into the DRAMSys backing
 // store; DDR reads and writes cross the real SoC fabric into DRAMSys.
 //
-// Two modes are supported:
+// Three modes are supported:
 // - cpu: CPU firmware reads inputs, writes outputs, and exercises partial strobes.
 // - npu: CPU firmware launches a 3x3x12 INT8 NPU GEMM. A/B live in DRAMSys
 //   backing memory; the harness checks C and both 64-byte-split NPU DMA bursts.
+// - video: CPU firmware draws a palette-indexed framebuffer and polls a
+//   keyboard event FIFO. The harness injects key events, dumps PPM frames from
+//   DRAMSys memory, and checks the pixels, palette, frame count, and key log.
 
 #include "axi_tlm_bridge.h"
 #include "Vc930_soc_axi_verilator.h"
@@ -46,6 +49,13 @@ constexpr std::uint64_t kXorConst = 0x0123456789ABCDEFULL;
 constexpr std::uint32_t kResultTag = 0x534F4353u; // "SOCS"
 constexpr std::uint32_t kPassTag = 0x50415353u;   // "PASS"
 constexpr std::uint32_t kWordValue = 0x5A5A1234u;
+constexpr std::uint32_t kHighRomAddr = 0x00010000;
+constexpr std::uint32_t kHighDramAddr = 0x00800000;
+constexpr std::uint32_t kHighReadAddr = 0x00800100;
+constexpr std::uint32_t kHighReadResultAddr = 0x8F20;
+constexpr std::uint64_t kHighRomValue = 0x1122334455667788ULL;
+constexpr std::uint64_t kHighDramValue = 0x99AABBCCDDEEFF00ULL;
+constexpr std::uint64_t kHighReadSeed = 0x0F1E2D3C4B5A6978ULL;
 constexpr std::uint32_t kNpuRegionBase = 0xA000;
 constexpr std::uint32_t kNpuRegionBytes = 0x100;
 constexpr std::uint32_t kNpuAAddr = 0xA000;
@@ -57,6 +67,29 @@ constexpr std::uint32_t kNpuK = 12;
 constexpr std::uint32_t kNpuResultAddr = 0x8F00;
 constexpr std::uint32_t kNpuResultTag = 0x4E505547u; // "NPUG"
 constexpr std::uint32_t kFailTag = 0x4641494Cu;      // "FAIL"
+constexpr std::uint32_t kVideoFbBase = 0x00020000;
+constexpr std::uint32_t kVideoPaletteBase = 0x0001FC00;
+constexpr std::uint32_t kVideoWidth = 64;
+constexpr std::uint32_t kVideoHeight = 32;
+constexpr std::uint32_t kVideoStride = 64;
+constexpr std::uint32_t kVideoResultAddr = 0x8F00;
+constexpr std::uint32_t kVideoResultTag = 0x5649444Bu; // "VIDK"
+constexpr std::uint32_t kVideoFrameReadbackAddr = 0x8F20;
+constexpr std::uint32_t kVideoKeyLogAddr = 0x8F30;
+constexpr std::uint32_t kVideoFrameTotal = 4;
+constexpr std::uint32_t kVideoKeyEvents[] = {
+    0x00000141u, // 'A' pressed
+    0x00000041u, // 'A' released
+    0x00000374u, // extended key 0x74 pressed
+};
+constexpr std::size_t kVideoKeyCount =
+    sizeof(kVideoKeyEvents) / sizeof(kVideoKeyEvents[0]);
+constexpr std::uint32_t kVideoPalette[16] = {
+    0x000000u, 0xFF0000u, 0x00FF00u, 0x0000FFu,
+    0xFFFF00u, 0x00FFFFu, 0xFF00FFu, 0xFFFFFFu,
+    0x404040u, 0x00FF80u, 0xCC6600u, 0xFF8000u,
+    0x0080FFu, 0x8000FFu, 0x808080u, 0x80FF80u,
+};
 constexpr std::uint64_t kMaxCycles = 500000;
 const sc_time kClockPeriod(10, SC_NS); // 100 MHz core clock
 
@@ -183,7 +216,8 @@ void fillNpuOperands(std::uint8_t* image, std::uint8_t* expected)
 enum class SmokeMode
 {
     Cpu,
-    Npu
+    Npu,
+    Video
 };
 
 class SocSmoke : public sc_module
@@ -229,6 +263,13 @@ private:
     bool npuWriteActive = false;
     bool npuLastWriteSeen = false;
     bool npuLastWriteStrobeLow = false;
+    std::vector<std::vector<std::uint8_t>> frames;
+    std::uint32_t lastFrameCount = 0;
+    std::uint32_t frameDumpIndex = 0;
+    int frameDumpCountdown = -1;
+    std::size_t nextKeyEvent = 0;
+    int keyGap = 0;
+    bool keyPushPending = false;
     bool debug = std::getenv("SOC_SMOKE_DEBUG") != nullptr;
 
     void error(const std::string& message)
@@ -390,9 +431,87 @@ private:
         }
     }
 
+    void driveHostInputs()
+    {
+        keyPushPending = false;
+        top.i_key_valid = 0;
+        top.i_key_data = 0;
+        if (mode != SmokeMode::Video)
+            return;
+        if (keyGap > 0) {
+            --keyGap;
+            return;
+        }
+        if (top.o_video_frame_count == 0)
+            return;
+        if (nextKeyEvent >= kVideoKeyCount)
+            return;
+        if (!top.o_key_ready)
+            return;
+        top.i_key_valid = 1;
+        top.i_key_data = kVideoKeyEvents[nextKeyEvent];
+        keyPushPending = true;
+    }
+
+    void captureFrame(std::uint32_t count)
+    {
+        std::vector<std::uint8_t> rgb(kVideoWidth * kVideoHeight * 3u, 0);
+        for (std::uint32_t y = 0; y < kVideoHeight; ++y) {
+            for (std::uint32_t x = 0; x < kVideoWidth; ++x) {
+                const std::uint32_t index =
+                    memory[kVideoFbBase + y * kVideoStride + x];
+                const std::uint32_t color =
+                    load32(memory, kVideoPaletteBase + index * 4u);
+                const std::size_t off = (y * kVideoWidth + x) * 3u;
+                rgb[off] = static_cast<std::uint8_t>((color >> 16) & 0xffu);
+                rgb[off + 1] = static_cast<std::uint8_t>((color >> 8) & 0xffu);
+                rgb[off + 2] = static_cast<std::uint8_t>(color & 0xffu);
+            }
+        }
+        if (frames.size() < count)
+            frames.resize(count);
+        frames[count - 1] = rgb;
+        const std::string name =
+            "frame_" + std::to_string(count - 1) + ".ppm";
+        std::ofstream out(name, std::ios::binary);
+        if (!out) {
+            error("cannot write " + name);
+            return;
+        }
+        out << "P6\n" << kVideoWidth << " " << kVideoHeight << "\n255\n";
+        out.write(reinterpret_cast<const char*>(rgb.data()),
+                  static_cast<std::streamsize>(rgb.size()));
+        if (!out)
+            error("failed writing " + name);
+    }
+
+    void pollVideo()
+    {
+        if (mode != SmokeMode::Video)
+            return;
+        const std::uint32_t fc = top.o_video_frame_count;
+        if (fc != lastFrameCount) {
+            // Caches are write-through, so the framebuffer stores have already
+            // reached DRAM before the MMIO FRAME write completes. The short
+            // delay only lets the last bridge response land.
+            if (frameDumpCountdown > 0)
+                captureFrame(frameDumpIndex);
+            lastFrameCount = fc;
+            frameDumpIndex = fc;
+            frameDumpCountdown = 16;
+        }
+        if (frameDumpCountdown > 0) {
+            --frameDumpCountdown;
+            if (frameDumpCountdown == 0)
+                captureFrame(frameDumpIndex);
+        }
+    }
+
     void step()
     {
         top.i_clk = 0;
+        top.eval();
+        driveHostInputs();
         top.eval();
         sampleMasterOutputs();
         countHandshakes();
@@ -401,6 +520,12 @@ private:
         top.eval();
         top.i_clk = 0;
         top.eval();
+        if (keyPushPending) {
+            ++nextKeyEvent;
+            keyGap = 48;
+        }
+        top.i_key_valid = 0;
+        top.i_key_data = 0;
         driveSlaveInputs();
         top.eval();
         ++cycles;
@@ -419,11 +544,8 @@ private:
 
     bool resultReady() const
     {
-        if (mode == SmokeMode::Npu) {
-            const std::uint32_t marker = load32(memory, kNpuResultAddr + 16);
-            return marker == kPassTag || marker == kFailTag;
-        }
-        return load32(memory, kResultAddr + 16) == kPassTag;
+        const std::uint32_t marker = load32(memory, kResultAddr + 16);
+        return marker == kPassTag || marker == kFailTag;
     }
 
     void run()
@@ -431,6 +553,8 @@ private:
         top.i_clk = 0;
         top.i_rst_n = 0;
         top.i_uart_rxd = 0;
+        top.i_key_valid = 0;
+        top.i_key_data = 0;
         driveSlaveInputs();
         top.eval();
 
@@ -443,6 +567,7 @@ private:
         bool sawResult = false;
         while (cycles < kMaxCycles) {
             step();
+            pollVideo();
             if ((cycles & 0x3f) == 0 && resultReady()) {
                 sawResult = true;
                 break;
@@ -456,11 +581,18 @@ private:
         // Give the final store response time to finish before checking memory.
         for (int i = 0; i < 64; ++i) {
             step();
+            pollVideo();
         }
 
         std::uint64_t expectedChecksum = 0;
         std::uint64_t gotChecksum = 0;
         if (mode == SmokeMode::Cpu) {
+            const std::uint32_t marker = load32(memory, kResultAddr + 16);
+            if (marker == kFailTag) {
+                error("firmware reported FAIL");
+            } else if (marker != kPassTag) {
+                error("missing PASS marker");
+            }
             if (load32(memory, kResultAddr) != kResultTag) {
                 error("missing SOCS result tag");
             }
@@ -497,6 +629,88 @@ private:
                 if (memory[kWordAddr + i] != 0) {
                     error("word strobe write touched an untouched byte");
                     break;
+                }
+            }
+            if (load64(memory, kHighRomAddr) != kHighRomValue) {
+                error("wide DRAM write at the old Boot ROM address failed");
+            }
+            if (load64(memory, kHighDramAddr) != kHighDramValue) {
+                error("wide DRAM write at 0x00800000 failed");
+            }
+            if (load64(memory, kHighReadResultAddr) !=
+                (kHighReadSeed ^ kXorConst)) {
+                error("wide DRAM read at 0x00800100 failed");
+            }
+        } else if (mode == SmokeMode::Video) {
+            if (load32(memory, kVideoResultAddr) != kVideoResultTag) {
+                error("missing VIDK result tag");
+            }
+            if (load32(memory, kVideoResultAddr + 8) != kVideoKeyCount) {
+                error("unexpected key event count");
+            }
+            if (load32(memory, kVideoResultAddr + 16) != kPassTag) {
+                error("video firmware did not write PASS marker");
+            }
+            if (load32(memory, kVideoFrameReadbackAddr) != kVideoFrameTotal) {
+                error("video frame count readback mismatch");
+            }
+            for (std::size_t i = 0; i < kVideoKeyCount; ++i) {
+                const std::uint32_t got =
+                    load32(memory, kVideoKeyLogAddr + i * 4u);
+                if (got != kVideoKeyEvents[i]) {
+                    std::ostringstream msg;
+                    msg << "key log mismatch at index " << i << " got=0x"
+                        << std::hex << got << " expected=0x"
+                        << kVideoKeyEvents[i];
+                    error(msg.str());
+                }
+            }
+            for (std::size_t i = 0; i < 16; ++i) {
+                const std::uint32_t got =
+                    load32(memory, kVideoPaletteBase + i * 4u);
+                if (got != kVideoPalette[i]) {
+                    error("palette mismatch at index " + std::to_string(i));
+                    break;
+                }
+            }
+            if (lastFrameCount != kVideoFrameTotal) {
+                error("did not observe four published frames");
+            }
+            if (frames.size() != kVideoFrameTotal) {
+                error("captured frame count mismatch");
+            }
+            for (std::uint32_t f = 0; f < kVideoFrameTotal && f < frames.size();
+                 ++f) {
+                if (frames[f].size() != kVideoWidth * kVideoHeight * 3u) {
+                    error("frame " + std::to_string(f) + " size mismatch");
+                    break;
+                }
+                bool mismatch = false;
+                for (std::uint32_t y = 0; y < kVideoHeight && !mismatch; ++y) {
+                    for (std::uint32_t x = 0; x < kVideoWidth; ++x) {
+                        std::uint32_t index = (y >> 2) & 7u;
+                        for (std::uint32_t e = 0; e < f && e < kVideoKeyCount;
+                             ++e) {
+                            const std::uint32_t bx = 8u * (e + 1u);
+                            if (y < 8u && x >= bx && x < bx + 8u)
+                                index = 8u + (kVideoKeyEvents[e] & 7u);
+                        }
+                        const std::uint32_t color = kVideoPalette[index];
+                        const std::size_t off = (y * kVideoWidth + x) * 3u;
+                        if (frames[f][off] !=
+                                static_cast<std::uint8_t>((color >> 16) & 0xffu) ||
+                            frames[f][off + 1] !=
+                                static_cast<std::uint8_t>((color >> 8) & 0xffu) ||
+                            frames[f][off + 2] !=
+                                static_cast<std::uint8_t>(color & 0xffu)) {
+                            std::ostringstream msg;
+                            msg << "frame " << f << " pixel mismatch at ("
+                                << x << "," << y << ")";
+                            error(msg.str());
+                            mismatch = true;
+                            break;
+                        }
+                    }
                 }
             }
         } else {
@@ -583,6 +797,10 @@ private:
                       << " split_write=" << (sawNpuCWriteCross64 ? "yes" : "no")
                       << " partial_last_wstrb="
                       << (npuLastWriteStrobeLow ? "yes" : "no") << "\n";
+        } else if (mode == SmokeMode::Video) {
+            std::cout << "[soc-smoke] video frames=" << lastFrameCount
+                      << " keys=" << nextKeyEvent
+                      << " ppm_dumps=" << frames.size() << "\n";
         } else {
             std::cout << "[soc-smoke] checksum=0x" << std::hex << gotChecksum
                       << " expected=0x" << expectedChecksum << std::dec << "\n";
@@ -602,7 +820,7 @@ int sc_main(int argc, char** argv)
 {
     if (argc < 3) {
         std::cerr << "usage: tb_soc_dramsys <dramsys-config> <firmware.hex> "
-                     "[cpu|npu]\n";
+                     "[cpu|npu|video]\n";
         return 2;
     }
     const std::string configPath = argv[1];
@@ -611,6 +829,8 @@ int sc_main(int argc, char** argv)
     SmokeMode mode = SmokeMode::Cpu;
     if (modeArg == "npu") {
         mode = SmokeMode::Npu;
+    } else if (modeArg == "video") {
+        mode = SmokeMode::Video;
     } else if (modeArg != "cpu") {
         std::cerr << "[soc-smoke] unknown mode: " << modeArg << "\n";
         return 2;
@@ -633,10 +853,21 @@ int sc_main(int argc, char** argv)
         }
         if (mode == SmokeMode::Npu) {
             fillNpuOperands(image.data(), expected.data());
-        } else {
+        } else if (mode == SmokeMode::Cpu) {
             fillInputs(image.data());
         }
         std::memcpy(storage->data(), image.data(), image.size());
+        if (mode == SmokeMode::Cpu) {
+            if (memory.memorySize() <= kHighReadAddr + sizeof(kHighReadSeed)) {
+                std::cerr << "[soc-smoke] FAIL: DRAMSys memory too small "
+                             "for the high DRAM test\n";
+                return 1;
+            }
+            for (std::size_t i = 0; i < sizeof(kHighReadSeed); ++i) {
+                storage->data()[kHighReadAddr + i] = static_cast<std::uint8_t>(
+                    (kHighReadSeed >> (i * 8)) & 0xffu);
+            }
+        }
 
         auto top = std::make_unique<Vc930_soc_axi_verilator>();
         SocSmoke smoke("smoke", *top, storage->data(), mode);

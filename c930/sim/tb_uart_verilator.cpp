@@ -73,7 +73,7 @@ static uint8_t read_byte(Vc930_soc4_verilator *top, uint32_t addr) {
 // Firmware Loading
 // ============================================================================
 
-static void load_firmware(const char *filename) {
+static void load_firmware(Vc930_soc4_verilator *top, const char *filename) {
     FILE *f = fopen(filename, "rb");
     if (!f) {
         fprintf(stderr, "Error: cannot open firmware: %s\n", filename);
@@ -243,7 +243,7 @@ int main(int argc, char **argv) {
         firmware_file = argv[1];
     }
 
-    load_firmware(firmware_file);
+    load_firmware(top, firmware_file);
 
     // Reset and run
     reset_sequence(top);

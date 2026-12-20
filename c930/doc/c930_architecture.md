@@ -12,7 +12,7 @@ The GRX930 is a RISC-V 64-bit SoC integrating:
 
 - **RV64IMAC core** — 5-stage in-order, with I/D caches, AMO, LR/SC, MMIO bridge
 - **INT8 systolic-array NPU** — weight-stationary GEMM engine with AXI4 DMA
-- **Unified DDR** — 64 KB byte-addressable memory (cache-line organized)
+- **Unified DDR** — 256 MB address window; the behavioral model is 64 KB by default (cache-line organized)
 - **Clock divider** — configurable ÷N for safe operation below routed Fmax
 
 The NPU is a **memory-mapped accelerator** on the CPU's AXI fabric. The CPU
@@ -70,8 +70,8 @@ is the thing most likely to mislead you here:
 
 | Range | Size | Slave | Access |
 |-------|------|-------|--------|
-| `0x0000_0000 .. 0x0000_FFFF` | 64 KB | DDR (code + data + NPU A/B/C buffers) | Cached (CPU) / AXI4 (NPU DMA) |
-| `0x0001_0000 .. 0x0001_03FF` | 1 KB | Boot ROM | Read-only |
+| `0x0000_0000 .. 0x0FFF_FFFF` | 256 MB | DDR (code + data + NPU A/B/C buffers) | Cached (CPU) / AXI4 (NPU DMA) |
+| `0x1000_0000 .. 0x1000_03FF` | 1 KB | Boot ROM | Read-only |
 | `0x4000_1000 .. 0x4000_100F` | 16 B | UART | AXI4-Lite |
 | `0x4000_0000 .. 0x4000_FFFF` less the UART window | 64 KB | MMIO stub | Returns SLVERR |
 | anything else | — | routed to the UART port | SLVERR |
@@ -98,6 +98,8 @@ Two things here are easy to get wrong:
 | `0x4000_0FF8` | 4 B | CORE2_RELEASE |
 | `0x4000_0FFC` | 4 B | CORE3_RELEASE |
 | `0x4000_1000 .. 0x4000_1FFF` | 4 KB | UART 16550 |
+| `0x4000_2000 .. 0x4000_2FFF` | 4 KB | Video controller (simulation virtual display) |
+| `0x4000_3000 .. 0x4000_3FFF` | 4 KB | Keyboard event FIFO (host input) |
 | `0x4000_4000 .. 0x4000_4FFF` | 4 KB | APLIC |
 | any other `0x4000_xxxx` | — | falls through to NPU0 CSR — see below |
 
@@ -117,19 +119,45 @@ offset by `0x100`, so one driver reaches a c930 tile and a chiplet with the same
 offsets and a different base.
 
 The fall-through in the row above therefore aliases modulo a kilobyte rather
-than modulo 64 bytes: `0x4000_2140` reaches `PTA_CTRL`. Nothing in this SoC
+than modulo 64 bytes: `0x4000_5140` reaches `PTA_CTRL`. Nothing in this SoC
 generates those addresses, and the bridge answers `0x4000_0FF0`–`0x4000_0FFC`
 itself, so they never reach the NPU.
+
+The video and keyboard windows decode the full 12-bit offset:
+
+| Video offset (`0x4000_2000 +`) | Access | Register |
+|-------|--------|----------|
+| `0x00` | R/W | `CTRL`: bit 0 = enable |
+| `0x04` | R | `STATUS`: bit 0 = enable |
+| `0x08` | R/W | `FB_BASE`: framebuffer base address in DRAM |
+| `0x0C` | R/W | `PALETTE_BASE`: palette base address in DRAM |
+| `0x10` | R/W | `WIDTH`: width in pixels (reset 320) |
+| `0x14` | R/W | `HEIGHT`: height in pixels (reset 200) |
+| `0x18` | R/W | `STRIDE`: row stride in bytes (reset 320) |
+| `0x1C` | R/W | `FRAME`: write increments the frame count; read returns it |
+
+Framebuffer bytes are 8-bit palette indices. Each palette entry is a 32-bit
+little-endian `0x00RRGGBB` word in DRAM. The controller exposes its state on
+`c930_soc_top` outputs (`o_video_*`) so a simulation host can render frames.
+
+| Keyboard offset (`0x4000_3000 +`) | Access | Register |
+|-------|--------|----------|
+| `0x00` | R | `STATUS`: bit 0 = event available, bit 1 = FIFO full |
+| `0x04` | R | `DATA`: oldest event (read pops), 0 if empty |
+
+The keyboard FIFO is 16 events deep. Host pins `i_key_valid`, `i_key_data`,
+and `o_key_ready` push one event when valid and ready are both high. An event
+uses bits `[7:0]` for the key code, bit 8 for pressed, and bit 9 for extended.
 
 `HART_ID` and the three `RELEASE` registers are intercepted and answered by
 `c930_mmio_bridge.sv` itself; they never reach the mux downstream.
 
 **NPU0 is the mux's default target, not a decoded range.** The RTL reads
-`w_to_npu0 = ~w_to_uart & ~w_to_npu1 & ~w_to_aplic`, and the NPU CSR file
-decodes only `addr[5:2]`, so every unclaimed address in the aperture aliases
-onto a real NPU0 register at 64-byte granularity — a stray uncached store to
-`0x4000_2000` writes `NPU0.CTRL`. Treat everything outside the table above as
-forbidden rather than as reserved.
+`w_to_npu0 = ~w_to_uart & ~w_to_video & ~w_to_kbd & ~w_to_npu1 & ~w_to_aplic`,
+and the NPU CSR file decodes only `addr[5:2]`, so every unclaimed address in
+the aperture aliases onto a real NPU0 register at 64-byte granularity — a
+stray uncached store to `0x4000_5000` writes `NPU0.CTRL`. Treat everything
+outside the table above as forbidden rather than as reserved.
 
 Note that the UART is 16 bytes on the crossbar and 4 KB on this path. The two
 decoders are genuinely different and neither is wrong on its own terms, but
@@ -140,19 +168,22 @@ software that assumes one window size will be surprised by the other.
 | Core | Reset PC | Region |
 |------|----------|--------|
 | CPU0 | `0x0000_0000` (`CORE_RESET_PC` default) | DDR |
-| CPU1 | `0x0001_0020` | Boot ROM |
-| CPU2 | `0x0001_0060` | Boot ROM |
-| CPU3 | `0x0001_00A0` | Boot ROM |
+| CPU1 | `0x1000_0020` | Boot ROM |
+| CPU2 | `0x1000_0060` | Boot ROM |
+| CPU3 | `0x1000_00A0` | Boot ROM |
 
 CPU0 boots from DDR. The three secondary cores boot into parking loops in the
 Boot ROM and are released by a write to their `CORE*_RELEASE` register, which
 carries the worker entry address.
 
-### 2.4 DDR region (0x0000_0000 – 0x0000_FFFF)
+### 2.4 DDR region (0x0000_0000 – 0x0FFF_FFFF)
 
 The CPU's data cache and the NPU's AXI4 DMA master both access DDR.
 The cache port has priority over the AXI4 slave port. Byte-addressed,
-cache-line organized (32 bytes/line, 8 words/line).
+cache-line organized (32 bytes/line, 8 words/line). The crossbar decodes
+the full 256 MB window. The internal behavioral model (`c930_ddr`) is
+64 KB by default (`MEM_BYTES`); external DDR (DRAMSys in simulation,
+DDR3L on FPGA) can use the full window.
 
 **Suggested layout for grxcp backend:**
 
@@ -712,7 +743,7 @@ written to `A_BASE`, `B_BASE`, `C_BASE`. In the current implementation
 (no MMU/IOMMU), these are direct physical DDR addresses.
 
 For grxcp integration, the backend must ensure:
-- Base addresses are within the DDR region (`0x0000_0000 – 0x0000_FFFF`)
+- Base addresses are within the DDR region (`0x0000_0000 – 0x0FFF_FFFF`)
 - A, B, C buffers do not overlap each other
 - Base addresses are 4-byte aligned (bits [1:0] = 0)
 

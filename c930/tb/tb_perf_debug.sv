@@ -19,8 +19,11 @@ module tb_perf_debug;
     .MAX_K(16),
     .MAX_N(12)
   ) dut (
-    .i_clk   (clk),
-    .i_rst_n (rst_n)
+    .i_clk      (clk),
+    .i_rst_n    (rst_n),
+    .i_key_valid(1'b0),
+    .i_key_data (32'd0),
+    .o_key_ready()
   );
 
   // Monitor NPU CSR signals

@@ -2,7 +2,8 @@
 # Build and run the GRX930 SoC-level DRAMSys smoke test.
 #
 # MODE=cpu (default) runs the CPU DDR smoke firmware. MODE=npu runs the
-# NPU GEMM smoke firmware. Override FIRMWARE to use another image.
+# NPU GEMM smoke firmware. MODE=video runs the virtual display and keyboard
+# smoke firmware. Override FIRMWARE to use another image.
 #
 # The Verilator model is generated with $VERILATOR_BIN, then compiled in WSL
 # with g++ together with AxiTlmBridge, the SystemC harness, and DRAMSys.
@@ -22,10 +23,12 @@ CONFIG="${CONFIG:-$HERE/configs/ddr4-bridge-smoke.json}"
 MODE="${MODE:-cpu}"
 if [ "$MODE" = "npu" ]; then
   DEFAULT_FIRMWARE="$HERE/firmware/soc_npu_gemm_smoke.hex"
+elif [ "$MODE" = "video" ]; then
+  DEFAULT_FIRMWARE="$HERE/firmware/soc_video_keyboard.hex"
 elif [ "$MODE" = "cpu" ]; then
   DEFAULT_FIRMWARE="$HERE/firmware/soc_ddr_smoke.hex"
 else
-  echo "Unknown MODE '$MODE' (use cpu or npu)." >&2
+  echo "Unknown MODE '$MODE' (use cpu, npu, or video)." >&2
   exit 1
 fi
 FIRMWARE="${FIRMWARE:-$DEFAULT_FIRMWARE}"
@@ -119,6 +122,8 @@ SOC_FULL_RTL="$NPU_RTL \
   rtl/c930_axi_cache_adapter.sv \
   rtl/c930_bootrom.sv \
   rtl/c930_uart.sv \
+  rtl/c930_video.sv \
+  rtl/c930_keyboard.sv \
   rtl/c930_aplic.sv \
   rtl/c930_mmio_arb.sv"
 

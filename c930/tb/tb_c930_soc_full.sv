@@ -83,6 +83,9 @@ module tb_c930_soc_full;
     .o_npu1_irq   (o_npu1_irq),
     .o_uart_txd  (o_uart_txd),
     .i_uart_rxd  (i_uart_rxd),
+    .i_key_valid (1'b0),
+    .i_key_data  (32'd0),
+    .o_key_ready (),
     .i_tb_wr_en  (tb_wr_en),
     .i_tb_wr_addr(tb_wr_addr),
     .i_tb_wr_data(tb_wr_data)
