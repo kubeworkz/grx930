@@ -19,7 +19,7 @@ CFLAGS = -march=rv64imac -mabi=lp64 -O2 -Wall -Wextra \
 
 LINKER_SCRIPT ?= link_sim.ld
 LDFLAGS = -T $(LINKER_SCRIPT) -nostdlib -nostartfiles -static \
-          -Wl,--gc-sections
+          -Wl,--gc-sections -march=rv64imac -mabi=lp64
 
 # Target firmware (default: command processor, alternatives: uart_echo_test)
 TARGET ?= main
