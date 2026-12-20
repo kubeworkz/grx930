@@ -6,13 +6,20 @@
 // TLM socket connects to DRAMSys. Firmware is loaded into the DRAMSys backing
 // store; DDR reads and writes cross the real SoC fabric into DRAMSys.
 //
-// Three modes are supported:
+// Five modes are supported:
 // - cpu: CPU firmware reads inputs, writes outputs, and exercises partial strobes.
 // - npu: CPU firmware launches a 3x3x12 INT8 NPU GEMM. A/B live in DRAMSys
 //   backing memory; the harness checks C and both 64-byte-split NPU DMA bursts.
-// - video: CPU firmware draws a palette-indexed framebuffer and polls a
-//   keyboard event FIFO. The harness injects key events, dumps PPM frames from
-//   DRAMSys memory, and checks the pixels, palette, frame count, and key log.
+// - video: fixed video and keyboard smoke firmware. The harness injects three
+//   scripted key events, dumps PPM frames from DRAMSys memory, and checks the
+//   pixels, palette, frame count, and key log.
+// - doom: free-running video mode for a Doom-class firmware. Firmware can be
+//   larger than 64 KB, an optional WAD is preloaded into DRAM, frames are
+//   captured at the controller's live geometry (320x200 works), host keys come
+//   from stdin, and --max-cycles sets the run length (0 = no limit).
+// - doom_smoke: permanent harness check for the Doom path. It loads the
+//   >64 KB smoke image and test WAD, feeds host keys through stdin, verifies
+//   the 320x200 frames and key log, and requires a run past 500,000 cycles.
 
 #include "axi_tlm_bridge.h"
 #include "Vc930_soc_axi_verilator.h"
@@ -23,15 +30,21 @@
 #include <systemc>
 #include <verilated.h>
 
+#include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <termios.h>
+#include <unistd.h>
 #include <vector>
 
 using namespace sc_core;
@@ -39,7 +52,12 @@ using namespace sc_core;
 namespace
 {
 
-constexpr std::size_t kMemoryBytes = 65536;
+constexpr std::size_t kLowMemoryBytes = 65536;
+constexpr std::uint64_t kDramWindowBytes = 0x10000000ULL;
+constexpr std::uint64_t kDefaultWadAddr = 0x00800000ULL;
+constexpr std::uint64_t kDefaultHostKeyHoldCycles = 1000000ULL;
+constexpr std::size_t kMaxCapturePixels = 4u * 1024u * 1024u;
+constexpr std::size_t kMaxHostKeyQueue = 1024;
 constexpr std::uint32_t kInputAddr = 0x9000;
 constexpr std::uint32_t kOutputAddr = 0x8800;
 constexpr std::uint32_t kByteAddr = 0x8F40;
@@ -90,8 +108,54 @@ constexpr std::uint32_t kVideoPalette[16] = {
     0x404040u, 0x00FF80u, 0xCC6600u, 0xFF8000u,
     0x0080FFu, 0x8000FFu, 0x808080u, 0x80FF80u,
 };
-constexpr std::uint64_t kMaxCycles = 500000;
+constexpr std::uint64_t kDefaultMaxCycles = 500000ULL;
+constexpr std::uint64_t kDefaultDoomSmokeMaxCycles = 2000000ULL;
+constexpr std::uint32_t kDoomResultAddr = 0x00008F00u;
+constexpr std::uint32_t kDoomResultTag = 0x4D4F4F44u; // "DOOM"
+constexpr std::uint32_t kDoomKeyLogAddr = 0x00008F30u;
+constexpr std::uint32_t kDoomWadAddr = 0x00800000u;
+constexpr std::uint32_t kDoomWadSize = 70001u;
+constexpr std::uint32_t kDoomSentinelAddr = 0x00100000u;
+constexpr std::uint64_t kDoomSentinel = 0x1122334455667788ULL;
+constexpr std::uint32_t kDoomWidth = 320u;
+constexpr std::uint32_t kDoomHeight = 200u;
+constexpr std::uint32_t kDoomKeyEvents[] = {
+    0x00000141u, // 'A' pressed
+    0x00000041u, // 'A' released
+    0x00000374u, // extended key 0x74 pressed (right arrow)
+    0x00000274u, // extended key 0x74 released
+};
+constexpr std::size_t kDoomKeyCount =
+    sizeof(kDoomKeyEvents) / sizeof(kDoomKeyEvents[0]);
 const sc_time kClockPeriod(10, SC_NS); // 100 MHz core clock
+
+struct HarnessOptions
+{
+    std::uint64_t maxCycles = kDefaultMaxCycles;
+    std::uint64_t frameLimit = 0;
+    std::uint64_t keyHoldCycles = kDefaultHostKeyHoldCycles;
+};
+
+volatile std::sig_atomic_t gStopRequested = 0;
+
+void handleStopSignal(int)
+{
+    gStopRequested = 1;
+}
+
+bool parseU64(const std::string& text, std::uint64_t& value)
+{
+    if (text.empty() || text[0] == '-')
+        return false;
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long parsed =
+        std::strtoull(text.c_str(), &end, 0);
+    if (errno != 0 || end == text.c_str() || *end != '\0')
+        return false;
+    value = static_cast<std::uint64_t>(parsed);
+    return true;
+}
 
 std::uint32_t load32(const std::uint8_t* mem, std::size_t addr)
 {
@@ -108,14 +172,14 @@ std::uint64_t load64(const std::uint8_t* mem, std::size_t addr)
 }
 
 bool loadFirmwareHex(const std::string& path, std::uint8_t* mem,
-                     std::size_t& bytesLoaded)
+                     std::uint64_t memBytes, std::size_t& bytesLoaded)
 {
     std::ifstream in(path);
     if (!in) {
         std::cerr << "[soc-smoke] cannot open firmware " << path << "\n";
         return false;
     }
-    std::uint32_t addr = 0;
+    std::uint64_t addr = 0;
     std::string line;
     bytesLoaded = 0;
     while (std::getline(in, line)) {
@@ -123,8 +187,7 @@ bool loadFirmwareHex(const std::string& path, std::uint8_t* mem,
         std::string tok;
         while (iss >> tok) {
             if (!tok.empty() && tok[0] == '@') {
-                addr = static_cast<std::uint32_t>(
-                    std::strtoul(tok.c_str() + 1, nullptr, 16));
+                addr = std::strtoull(tok.c_str() + 1, nullptr, 16);
                 continue;
             }
             if (tok[0] == '/' || tok[0] == '#') {
@@ -135,8 +198,10 @@ bool loadFirmwareHex(const std::string& path, std::uint8_t* mem,
             if (end == tok.c_str()) {
                 continue;
             }
-            if (addr >= kMemoryBytes) {
-                std::cerr << "[soc-smoke] firmware exceeds memory\n";
+            if (addr >= memBytes) {
+                std::cerr << "[soc-smoke] firmware address 0x" << std::hex
+                          << addr << " exceeds loadable DRAM (0x" << memBytes
+                          << ")\n" << std::dec;
                 return false;
             }
             mem[addr++] = static_cast<std::uint8_t>(value & 0xffu);
@@ -144,6 +209,37 @@ bool loadFirmwareHex(const std::string& path, std::uint8_t* mem,
         }
     }
     return bytesLoaded > 0;
+}
+
+bool loadWad(const std::string& path, std::uint8_t* mem, std::uint64_t addr,
+             std::uint64_t memBytes, std::uint64_t& bytesLoaded)
+{
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        std::cerr << "[soc-smoke] cannot open WAD " << path << "\n";
+        return false;
+    }
+    const std::streamoff end = in.tellg();
+    if (end < 0) {
+        std::cerr << "[soc-smoke] cannot size WAD " << path << "\n";
+        return false;
+    }
+    const std::uint64_t size = static_cast<std::uint64_t>(end);
+    if (addr >= memBytes || size > memBytes - addr) {
+        std::cerr << "[soc-smoke] WAD does not fit in loadable DRAM\n";
+        return false;
+    }
+    in.seekg(0, std::ios::beg);
+    if (size > 0) {
+        in.read(reinterpret_cast<char*>(mem + addr),
+                static_cast<std::streamsize>(size));
+        if (!in) {
+            std::cerr << "[soc-smoke] failed reading WAD " << path << "\n";
+            return false;
+        }
+    }
+    bytesLoaded = size;
+    return true;
 }
 
 void fillInputs(std::uint8_t* mem)
@@ -174,7 +270,7 @@ void put32(std::uint8_t* mem, std::uint32_t addr, std::uint32_t value)
     mem[addr + 3] = static_cast<std::uint8_t>((value >> 24) & 0xffu);
 }
 
-void fillNpuOperands(std::uint8_t* image, std::uint8_t* expected)
+void fillNpuOperands(std::uint8_t* image, std::vector<std::uint8_t>& expected)
 {
     // A/B/C share one 256-byte region. The sentinel fills bytes that the NPU
     // reads as padding or must leave untouched around the C write.
@@ -196,7 +292,7 @@ void fillNpuOperands(std::uint8_t* image, std::uint8_t* expected)
         }
     }
 
-    std::memcpy(expected, image, kMemoryBytes);
+    expected.assign(image, image + kLowMemoryBytes);
     for (std::uint32_t m = 0; m < kNpuM; ++m) {
         for (std::uint32_t n = 0; n < kNpuN; ++n) {
             std::int32_t sum = 0;
@@ -207,7 +303,7 @@ void fillNpuOperands(std::uint8_t* image, std::uint8_t* expected)
                     signExtend8(image[kNpuBAddr + k * kNpuN + n]);
                 sum += a * b;
             }
-            put32(expected, kNpuCAddr + (m * kNpuN + n) * 4u,
+            put32(expected.data(), kNpuCAddr + (m * kNpuN + n) * 4u,
                   static_cast<std::uint32_t>(sum));
         }
     }
@@ -217,8 +313,15 @@ enum class SmokeMode
 {
     Cpu,
     Npu,
-    Video
+    Video,
+    Doom,
+    DoomSmoke
 };
+
+bool isHostVideoMode(SmokeMode mode)
+{
+    return mode == SmokeMode::Doom || mode == SmokeMode::DoomSmoke;
+}
 
 class SocSmoke : public sc_module
 {
@@ -226,13 +329,16 @@ public:
     grx930::dramsys::AxiTlmBridge bridge;
     Vc930_soc_axi_verilator& top;
     std::uint8_t* memory;
+    std::uint64_t memoryBytes;
+    HarnessOptions opts;
     bool ok = true;
     std::vector<std::uint8_t> expectedRegion;
 
     SocSmoke(const sc_module_name& name, Vc930_soc_axi_verilator& topModel,
-             std::uint8_t* ddr, SmokeMode smokeMode)
+             std::uint8_t* ddr, std::uint64_t ddrBytes, SmokeMode smokeMode,
+             const HarnessOptions& options)
         : sc_module(name), bridge("bridge"), top(topModel), memory(ddr),
-          mode(smokeMode)
+          memoryBytes(ddrBytes), opts(options), mode(smokeMode)
     {
         SC_THREAD(run);
     }
@@ -270,6 +376,18 @@ private:
     std::size_t nextKeyEvent = 0;
     int keyGap = 0;
     bool keyPushPending = false;
+    std::deque<std::uint16_t> hostKeyQueue;
+    std::string hostInputPending;
+    bool hostInputEof = false;
+    int hostEscPolls = 0;
+    bool hostKeyActive = false;
+    bool hostKeyPressed = false;
+    std::uint16_t hostKeyCode = 0;
+    std::uint32_t hostKeyPressFrame = 0;
+    std::uint64_t hostKeyPressCycle = 0;
+    std::uint64_t hostKeyPressCount = 0;
+    std::uint64_t keyEventsInjected = 0;
+    std::uint64_t ppmDumps = 0;
     bool debug = std::getenv("SOC_SMOKE_DEBUG") != nullptr;
 
     void error(const std::string& message)
@@ -436,6 +554,35 @@ private:
         keyPushPending = false;
         top.i_key_valid = 0;
         top.i_key_data = 0;
+        if (isHostVideoMode(mode)) {
+            if (keyGap > 0) {
+                --keyGap;
+                return;
+            }
+            if (!top.o_key_ready)
+                return;
+            if (!hostKeyActive) {
+                if (hostKeyQueue.empty())
+                    return;
+                hostKeyCode = hostKeyQueue.front();
+                hostKeyQueue.pop_front();
+                hostKeyActive = true;
+                hostKeyPressed = false;
+            }
+            std::uint32_t data =
+                (static_cast<std::uint32_t>(hostKeyCode & 0x100u) << 1) |
+                static_cast<std::uint32_t>(hostKeyCode & 0xffu);
+            if (!hostKeyPressed) {
+                data |= 0x100u;
+            } else if (top.o_video_frame_count == hostKeyPressFrame &&
+                       (cycles - hostKeyPressCycle) < opts.keyHoldCycles) {
+                return;
+            }
+            top.i_key_valid = 1;
+            top.i_key_data = data;
+            keyPushPending = true;
+            return;
+        }
         if (mode != SmokeMode::Video)
             return;
         if (keyGap > 0) {
@@ -453,24 +600,206 @@ private:
         keyPushPending = true;
     }
 
+    void enqueueHostKey(unsigned char code, bool extended)
+    {
+        if (hostKeyQueue.size() >= kMaxHostKeyQueue)
+            return;
+        hostKeyQueue.push_back(static_cast<std::uint16_t>(
+            code | (extended ? 0x100u : 0u)));
+    }
+
+    void mapHostKeySequence(const std::string& seq)
+    {
+        if (seq.size() == 3 && (seq[1] == '[' || seq[1] == 'O')) {
+            const char final = seq[2];
+            if (seq[1] == 'O') {
+                switch (final) {
+                case 'P': enqueueHostKey(0x05, false); break;
+                case 'Q': enqueueHostKey(0x06, false); break;
+                case 'R': enqueueHostKey(0x04, false); break;
+                case 'S': enqueueHostKey(0x0C, false); break;
+                default: break;
+                }
+                return;
+            }
+            switch (final) {
+            case 'A': enqueueHostKey(0x75, true); break;
+            case 'B': enqueueHostKey(0x72, true); break;
+            case 'C': enqueueHostKey(0x74, true); break;
+            case 'D': enqueueHostKey(0x6B, true); break;
+            case 'H': enqueueHostKey(0x6C, true); break;
+            case 'F': enqueueHostKey(0x69, true); break;
+            default: break;
+            }
+            return;
+        }
+        if (seq.size() >= 4 && seq[1] == '[' && seq.back() == '~') {
+            const std::string param = seq.substr(2, seq.size() - 3);
+            const int number = std::atoi(param.c_str());
+            switch (number) {
+            case 1:
+            case 7: enqueueHostKey(0x6C, true); break;
+            case 2: enqueueHostKey(0x70, true); break;
+            case 3: enqueueHostKey(0x71, true); break;
+            case 4:
+            case 8: enqueueHostKey(0x69, true); break;
+            case 5: enqueueHostKey(0x7D, true); break;
+            case 6: enqueueHostKey(0x7A, true); break;
+            default: break;
+            }
+        }
+    }
+
+    void parseHostInput()
+    {
+        std::size_t pos = 0;
+        while (pos < hostInputPending.size()) {
+            const unsigned char c =
+                static_cast<unsigned char>(hostInputPending[pos]);
+            if (c != 0x1Bu) {
+                if (c == '\n')
+                    enqueueHostKey(0x0D, false);
+                else if (c == 0x7Fu)
+                    enqueueHostKey(0x08, false);
+                else
+                    enqueueHostKey(c, false);
+                ++pos;
+                continue;
+            }
+            if (pos + 1 >= hostInputPending.size()) {
+                if (hostInputEof) {
+                    enqueueHostKey(0x1B, false);
+                    ++pos;
+                }
+                break;
+            }
+            const unsigned char next =
+                static_cast<unsigned char>(hostInputPending[pos + 1]);
+            if (next != '[' && next != 'O') {
+                enqueueHostKey(0x1B, false);
+                ++pos;
+                continue;
+            }
+            std::size_t end = pos + 2;
+            while (end < hostInputPending.size()) {
+                const unsigned char b =
+                    static_cast<unsigned char>(hostInputPending[end]);
+                if (b >= 0x40u && b <= 0x7Eu)
+                    break;
+                ++end;
+            }
+            if (end >= hostInputPending.size()) {
+                if (hostInputEof) {
+                    enqueueHostKey(0x1B, false);
+                    ++pos;
+                    continue;
+                }
+                break;
+            }
+            mapHostKeySequence(hostInputPending.substr(pos, end - pos + 1));
+            pos = end + 1;
+        }
+        hostInputPending.erase(0, pos);
+        if (!hostInputPending.empty() && hostInputPending[0] == '\x1b') {
+            if (hostInputPending.size() == 1 && ++hostEscPolls >= 4) {
+                enqueueHostKey(0x1B, false);
+                hostInputPending.clear();
+                hostEscPolls = 0;
+            }
+        } else {
+            hostEscPolls = 0;
+        }
+    }
+
+    void pollHostInput()
+    {
+        if (!isHostVideoMode(mode) || hostInputEof)
+            return;
+        char buf[256];
+        bool gotData = false;
+        for (int i = 0; i < 16; ++i) {
+            const ssize_t n = ::read(STDIN_FILENO, buf, sizeof buf);
+            if (n > 0) {
+                hostInputPending.append(buf, static_cast<std::size_t>(n));
+                gotData = true;
+                continue;
+            }
+            if (n == 0) {
+                hostInputEof = true;
+                break;
+            }
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                break;
+            hostInputEof = true;
+            break;
+        }
+        if (gotData)
+            hostEscPolls = 0;
+        parseHostInput();
+    }
+
     void captureFrame(std::uint32_t count)
     {
-        std::vector<std::uint8_t> rgb(kVideoWidth * kVideoHeight * 3u, 0);
-        for (std::uint32_t y = 0; y < kVideoHeight; ++y) {
-            for (std::uint32_t x = 0; x < kVideoWidth; ++x) {
-                const std::uint32_t index =
-                    memory[kVideoFbBase + y * kVideoStride + x];
-                const std::uint32_t color =
-                    load32(memory, kVideoPaletteBase + index * 4u);
-                const std::size_t off = (y * kVideoWidth + x) * 3u;
+        const std::uint32_t fb = top.o_video_fb_base;
+        const std::uint32_t paletteBase = top.o_video_palette_base;
+        const std::uint32_t width = top.o_video_width;
+        const std::uint32_t height = top.o_video_height;
+        const std::uint32_t stride = top.o_video_stride;
+        if (width == 0 || height == 0 || stride < width) {
+            error("invalid video geometry");
+            return;
+        }
+        const std::uint64_t pixels =
+            static_cast<std::uint64_t>(width) * height;
+        if (pixels > kMaxCapturePixels) {
+            error("video frame is too large to capture");
+            return;
+        }
+        const std::uint64_t fbSpan =
+            (static_cast<std::uint64_t>(height) - 1u) * stride + width;
+        if (fb >= memoryBytes || fbSpan > memoryBytes - fb) {
+            error("framebuffer is outside DRAM");
+            return;
+        }
+        const std::uint64_t paletteBytes = 256u * 4u;
+        if (paletteBase >= memoryBytes ||
+            paletteBytes > memoryBytes - paletteBase) {
+            error("palette is outside DRAM");
+            return;
+        }
+        if (mode == SmokeMode::Doom && opts.frameLimit != 0 &&
+            ppmDumps >= opts.frameLimit)
+            return;
+
+        std::uint32_t palette[256];
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            palette[i] = load32(
+                memory, static_cast<std::size_t>(paletteBase) + i * 4u);
+        }
+
+        std::vector<std::uint8_t> rgb(
+            static_cast<std::size_t>(pixels) * 3u, 0);
+        for (std::uint32_t y = 0; y < height; ++y) {
+            for (std::uint32_t x = 0; x < width; ++x) {
+                const std::size_t offset =
+                    static_cast<std::size_t>(fb) +
+                    static_cast<std::size_t>(y) * stride + x;
+                const std::uint32_t index = memory[offset];
+                const std::uint32_t color = palette[index];
+                const std::size_t off =
+                    (static_cast<std::size_t>(y) * width + x) * 3u;
                 rgb[off] = static_cast<std::uint8_t>((color >> 16) & 0xffu);
                 rgb[off + 1] = static_cast<std::uint8_t>((color >> 8) & 0xffu);
                 rgb[off + 2] = static_cast<std::uint8_t>(color & 0xffu);
             }
         }
-        if (frames.size() < count)
-            frames.resize(count);
-        frames[count - 1] = rgb;
+        if (mode == SmokeMode::Video || mode == SmokeMode::DoomSmoke) {
+            if (frames.size() < count)
+                frames.resize(count);
+            frames[count - 1] = rgb;
+        }
         const std::string name =
             "frame_" + std::to_string(count - 1) + ".ppm";
         std::ofstream out(name, std::ios::binary);
@@ -478,16 +807,18 @@ private:
             error("cannot write " + name);
             return;
         }
-        out << "P6\n" << kVideoWidth << " " << kVideoHeight << "\n255\n";
+        out << "P6\n" << width << " " << height << "\n255\n";
         out.write(reinterpret_cast<const char*>(rgb.data()),
                   static_cast<std::streamsize>(rgb.size()));
         if (!out)
             error("failed writing " + name);
+        else
+            ++ppmDumps;
     }
 
     void pollVideo()
     {
-        if (mode != SmokeMode::Video)
+        if (mode != SmokeMode::Video && !isHostVideoMode(mode))
             return;
         const std::uint32_t fc = top.o_video_frame_count;
         if (fc != lastFrameCount) {
@@ -521,14 +852,30 @@ private:
         top.i_clk = 0;
         top.eval();
         if (keyPushPending) {
-            ++nextKeyEvent;
-            keyGap = 48;
+            if (isHostVideoMode(mode)) {
+                if (!hostKeyPressed) {
+                    hostKeyPressed = true;
+                    hostKeyPressFrame = top.o_video_frame_count;
+                    hostKeyPressCycle = cycles;
+                    ++hostKeyPressCount;
+                } else {
+                    hostKeyActive = false;
+                    hostKeyPressed = false;
+                    keyGap = 48;
+                }
+            } else {
+                ++nextKeyEvent;
+                keyGap = 48;
+            }
+            ++keyEventsInjected;
         }
         top.i_key_valid = 0;
         top.i_key_data = 0;
         driveSlaveInputs();
         top.eval();
         ++cycles;
+        if (isHostVideoMode(mode) && (cycles & 0xffu) == 0u)
+            pollHostInput();
         wait(kClockPeriod);
         if (debug && (cycles % 10000) == 0) {
             const grx930::dramsys::AxiSlavePins& p = bridge.pins;
@@ -564,24 +911,35 @@ private:
         top.i_rst_n = 1;
         top.eval();
 
-        bool sawResult = false;
-        while (cycles < kMaxCycles) {
-            step();
-            pollVideo();
-            if ((cycles & 0x3f) == 0 && resultReady()) {
-                sawResult = true;
-                break;
+        if (mode == SmokeMode::Doom) {
+            while (!gStopRequested &&
+                   (opts.maxCycles == 0 || cycles < opts.maxCycles)) {
+                step();
+                pollVideo();
             }
-        }
+            // Let a pending frame dump finish after the cycle limit.
+            for (int i = 0; i < 16 && frameDumpCountdown > 0; ++i) {
+                step();
+                pollVideo();
+            }
+        } else {
+            bool sawResult = false;
+            while (!sawResult &&
+                   (opts.maxCycles == 0 || cycles < opts.maxCycles)) {
+                step();
+                pollVideo();
+                if ((cycles & 0x3f) == 0 && resultReady())
+                    sawResult = true;
+            }
+            if (!sawResult) {
+                error("timeout waiting for firmware PASS marker in DRAMSys memory");
+            }
 
-        if (!sawResult) {
-            error("timeout waiting for firmware PASS marker in DRAMSys memory");
-        }
-
-        // Give the final store response time to finish before checking memory.
-        for (int i = 0; i < 64; ++i) {
-            step();
-            pollVideo();
+            // Give the final store response time to finish before checking memory.
+            for (int i = 0; i < 64; ++i) {
+                step();
+                pollVideo();
+            }
         }
 
         std::uint64_t expectedChecksum = 0;
@@ -713,7 +1071,103 @@ private:
                     }
                 }
             }
-        } else {
+        } else if (mode == SmokeMode::DoomSmoke) {
+            if (cycles <= 500000) {
+                error("doom smoke ended before 500000 cycles");
+            }
+            if (load32(memory, kDoomResultAddr) != kDoomResultTag) {
+                error("missing DOOM result tag");
+            }
+            if (load32(memory, kDoomResultAddr + 8) != kDoomKeyCount) {
+                error("unexpected doom key event count");
+            }
+            if (load32(memory, kDoomResultAddr + 16) != kPassTag) {
+                error("doom firmware did not write PASS marker");
+            }
+            const std::uint32_t status =
+                load32(memory, kDoomResultAddr + 32);
+            if (status != 7u) {
+                std::ostringstream msg;
+                msg << "doom status flags mismatch: 0x" << std::hex << status;
+                error(msg.str());
+            }
+            if (load32(memory, kDoomWadAddr) != 0x44415749u ||
+                memory[kDoomWadAddr + kDoomWadSize - 1u] != 0xA5u) {
+                error("WAD preload check failed");
+            }
+            if (load64(memory, kDoomSentinelAddr) != kDoomSentinel) {
+                error("high firmware sentinel check failed");
+            }
+            for (std::size_t i = 0; i < kDoomKeyCount; ++i) {
+                const std::uint32_t got =
+                    load32(memory, kDoomKeyLogAddr + i * 4u);
+                if (got != kDoomKeyEvents[i]) {
+                    std::ostringstream msg;
+                    msg << "doom key log mismatch at index " << i
+                        << " got=0x" << std::hex << got
+                        << " expected=0x" << kDoomKeyEvents[i];
+                    error(msg.str());
+                }
+            }
+            const std::uint32_t totalFrames = 1u + kDoomKeyCount;
+            if (lastFrameCount != totalFrames) {
+                error("did not observe the expected doom frames");
+            }
+            if (frames.size() != totalFrames) {
+                error("captured doom frame count mismatch");
+            }
+            for (std::uint32_t f = 0;
+                 f < totalFrames && f < frames.size(); ++f) {
+                const std::size_t expectedBytes =
+                    kDoomWidth * kDoomHeight * 3u;
+                if (frames[f].size() != expectedBytes) {
+                    error("doom frame " + std::to_string(f) +
+                          " size mismatch");
+                    break;
+                }
+                bool mismatch = false;
+                for (std::uint32_t y = 0; y < kDoomHeight && !mismatch;
+                     ++y) {
+                    for (std::uint32_t x = 0; x < kDoomWidth; ++x) {
+                        std::uint32_t red = 0xFFu;
+                        std::uint32_t green = 0u;
+                        std::uint32_t blue = 0u;
+                        if (y >= 16u && y < 32u) {
+                            for (std::uint32_t e = 0;
+                                 e < f && e < kDoomKeyCount; ++e) {
+                                const std::uint32_t bx = e * 16u;
+                                if (x >= bx && x < bx + 16u) {
+                                    const std::uint32_t gray =
+                                        ((((kDoomKeyEvents[e] >> 8) & 7u) +
+                                          1u) * 0x10u);
+                                    red = gray;
+                                    green = gray;
+                                    blue = gray;
+                                    break;
+                                }
+                            }
+                        }
+                        const std::size_t off =
+                            (static_cast<std::size_t>(y) * kDoomWidth + x) *
+                            3u;
+                        if (frames[f][off] !=
+                                static_cast<std::uint8_t>(red) ||
+                            frames[f][off + 1] !=
+                                static_cast<std::uint8_t>(green) ||
+                            frames[f][off + 2] !=
+                                static_cast<std::uint8_t>(blue)) {
+                            std::ostringstream msg;
+                            msg << "doom frame " << f
+                                << " pixel mismatch at (" << x << "," << y
+                                << ")";
+                            error(msg.str());
+                            mismatch = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if (mode == SmokeMode::Npu) {
             if (load32(memory, kNpuResultAddr) != kNpuResultTag) {
                 error("missing NPUG result tag");
             }
@@ -801,9 +1255,21 @@ private:
             std::cout << "[soc-smoke] video frames=" << lastFrameCount
                       << " keys=" << nextKeyEvent
                       << " ppm_dumps=" << frames.size() << "\n";
-        } else {
+        } else if (mode == SmokeMode::Cpu) {
             std::cout << "[soc-smoke] checksum=0x" << std::hex << gotChecksum
                       << " expected=0x" << expectedChecksum << std::dec << "\n";
+        } else if (mode == SmokeMode::DoomSmoke) {
+            std::cout << "[soc-smoke] doom_smoke cycles=" << cycles
+                      << " frames=" << lastFrameCount
+                      << " keys=" << hostKeyPressCount
+                      << " events=" << keyEventsInjected
+                      << " ppm_dumps=" << ppmDumps << "\n";
+        } else {
+            std::cout << "[soc-smoke] doom cycles=" << cycles
+                      << " frames=" << lastFrameCount
+                      << " keys=" << hostKeyPressCount
+                      << " events=" << keyEventsInjected
+                      << " ppm_dumps=" << ppmDumps << "\n";
         }
         if (ok) {
             std::cout << "[soc-smoke] PASS\n";
@@ -814,26 +1280,134 @@ private:
     }
 };
 
+class HostInputMode
+{
+public:
+    HostInputMode()
+    {
+        if (isatty(STDIN_FILENO)) {
+            if (tcgetattr(STDIN_FILENO, &savedTermios_) == 0) {
+                termios raw = savedTermios_;
+                raw.c_lflag &= ~(ICANON | ECHO);
+                raw.c_iflag &= ~(ICRNL | IXON);
+                raw.c_cc[VMIN] = 0;
+                raw.c_cc[VTIME] = 0;
+                if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0)
+                    rawTermios_ = true;
+            }
+        }
+        savedFlags_ = fcntl(STDIN_FILENO, F_GETFL, 0);
+        if (savedFlags_ >= 0)
+            fcntl(STDIN_FILENO, F_SETFL, savedFlags_ | O_NONBLOCK);
+    }
+
+    ~HostInputMode()
+    {
+        if (savedFlags_ >= 0)
+            fcntl(STDIN_FILENO, F_SETFL, savedFlags_);
+        if (rawTermios_)
+            tcsetattr(STDIN_FILENO, TCSANOW, &savedTermios_);
+    }
+
+private:
+    bool rawTermios_ = false;
+    termios savedTermios_{};
+    int savedFlags_ = -1;
+};
+
 } // namespace
 
 int sc_main(int argc, char** argv)
 {
-    if (argc < 3) {
-        std::cerr << "usage: tb_soc_dramsys <dramsys-config> <firmware.hex> "
-                     "[cpu|npu|video]\n";
+    std::vector<std::string> positional;
+    std::string wadPath;
+    std::uint64_t wadAddr = kDefaultWadAddr;
+    std::uint64_t maxCycles = kDefaultMaxCycles;
+    std::uint64_t frameLimit = 0;
+    std::uint64_t keyHoldCycles = kDefaultHostKeyHoldCycles;
+    bool maxCyclesGiven = false;
+
+    auto usage = [&argv]() {
+        std::cerr
+            << "usage: " << argv[0]
+            << " <dramsys-config> <firmware.hex>"
+               " [cpu|npu|video|doom|doom_smoke] [options]\n"
+               "  --max-cycles N       stop after N cycles (0 = no limit)\n"
+               "  --wad PATH           preload a WAD file into DRAM\n"
+               "  --wad-addr ADDR      WAD base address (default 0x00800000)\n"
+               "  --frame-limit N      write at most N PPM frames (0 = all)\n"
+               "  --key-hold-cycles N  release a held host key after N cycles\n";
+    };
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            usage();
+            return 0;
+        }
+        if (arg == "--max-cycles" || arg == "--wad" ||
+            arg == "--wad-addr" || arg == "--frame-limit" ||
+            arg == "--key-hold-cycles") {
+            if (i + 1 >= argc) {
+                std::cerr << "[soc-smoke] missing value for " << arg << "\n";
+                return 2;
+            }
+            const std::string value = argv[++i];
+            if (arg == "--wad") {
+                wadPath = value;
+                continue;
+            }
+            std::uint64_t parsed = 0;
+            if (!parseU64(value, parsed)) {
+                std::cerr << "[soc-smoke] invalid value for " << arg
+                          << ": " << value << "\n";
+                return 2;
+            }
+            if (arg == "--max-cycles") {
+                maxCycles = parsed;
+                maxCyclesGiven = true;
+            } else if (arg == "--wad-addr") {
+                wadAddr = parsed;
+            } else if (arg == "--frame-limit") {
+                frameLimit = parsed;
+            } else {
+                keyHoldCycles = parsed;
+            }
+            continue;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "[soc-smoke] unknown option: " << arg << "\n";
+            usage();
+            return 2;
+        }
+        positional.push_back(arg);
+    }
+
+    if (positional.size() < 2 || positional.size() > 3) {
+        usage();
         return 2;
     }
-    const std::string configPath = argv[1];
-    const std::string firmwarePath = argv[2];
-    const std::string modeArg = argc > 3 ? argv[3] : "cpu";
+    const std::string configPath = positional[0];
+    const std::string firmwarePath = positional[1];
+    const std::string modeArg = positional.size() > 2 ? positional[2] : "cpu";
     SmokeMode mode = SmokeMode::Cpu;
     if (modeArg == "npu") {
         mode = SmokeMode::Npu;
     } else if (modeArg == "video") {
         mode = SmokeMode::Video;
+    } else if (modeArg == "doom") {
+        mode = SmokeMode::Doom;
+    } else if (modeArg == "doom_smoke") {
+        mode = SmokeMode::DoomSmoke;
     } else if (modeArg != "cpu") {
         std::cerr << "[soc-smoke] unknown mode: " << modeArg << "\n";
         return 2;
+    }
+    if (!maxCyclesGiven) {
+        if (mode == SmokeMode::Doom)
+            maxCycles = 0;
+        else if (mode == SmokeMode::DoomSmoke)
+            maxCycles = kDefaultDoomSmokeMaxCycles;
     }
 
     Verilated::commandArgs(argc, argv);
@@ -843,22 +1417,44 @@ int sc_main(int argc, char** argv)
         auto storage =
             std::make_unique<DRAMSys::PhysicalStorage>(memory.memorySize());
         memory.setBackingStore(storage->data());
+        const std::uint64_t memoryBytes = memory.memorySize();
+        const std::uint64_t loadLimit =
+            memoryBytes < kDramWindowBytes ? memoryBytes : kDramWindowBytes;
 
-        std::vector<std::uint8_t> image(kMemoryBytes, 0);
-        std::vector<std::uint8_t> expected(kMemoryBytes, 0);
+        const std::size_t clearBytes =
+            memoryBytes < kLowMemoryBytes
+                ? static_cast<std::size_t>(memoryBytes)
+                : kLowMemoryBytes;
+        std::memset(storage->data(), 0, clearBytes);
+
         std::size_t firmwareBytes = 0;
-        if (!loadFirmwareHex(firmwarePath, image.data(), firmwareBytes)) {
+        if (!loadFirmwareHex(firmwarePath, storage->data(), loadLimit,
+                             firmwareBytes)) {
             std::cerr << "[soc-smoke] FAIL: could not load firmware\n";
             return 1;
         }
-        if (mode == SmokeMode::Npu) {
-            fillNpuOperands(image.data(), expected.data());
-        } else if (mode == SmokeMode::Cpu) {
-            fillInputs(image.data());
+
+        if (!wadPath.empty()) {
+            std::uint64_t wadBytes = 0;
+            if (!loadWad(wadPath, storage->data(), wadAddr, loadLimit,
+                         wadBytes)) {
+                std::cerr << "[soc-smoke] FAIL: could not load WAD\n";
+                return 1;
+            }
+            std::cout << "[soc-smoke] wad=" << wadPath
+                      << " bytes=" << wadBytes
+                      << " addr=0x" << std::hex << wadAddr << std::dec
+                      << "\n";
         }
-        std::memcpy(storage->data(), image.data(), image.size());
+
+        std::vector<std::uint8_t> expected;
+        if (mode == SmokeMode::Npu) {
+            fillNpuOperands(storage->data(), expected);
+        } else if (mode == SmokeMode::Cpu) {
+            fillInputs(storage->data());
+        }
         if (mode == SmokeMode::Cpu) {
-            if (memory.memorySize() <= kHighReadAddr + sizeof(kHighReadSeed)) {
+            if (memoryBytes <= kHighReadAddr + sizeof(kHighReadSeed)) {
                 std::cerr << "[soc-smoke] FAIL: DRAMSys memory too small "
                              "for the high DRAM test\n";
                 return 1;
@@ -869,8 +1465,21 @@ int sc_main(int argc, char** argv)
             }
         }
 
+        HarnessOptions options;
+        options.maxCycles = maxCycles;
+        options.frameLimit = frameLimit;
+        options.keyHoldCycles = keyHoldCycles;
+
+        std::unique_ptr<HostInputMode> hostInputMode;
+        if (isHostVideoMode(mode)) {
+            std::signal(SIGINT, handleStopSignal);
+            std::signal(SIGTERM, handleStopSignal);
+            hostInputMode = std::make_unique<HostInputMode>();
+        }
+
         auto top = std::make_unique<Vc930_soc_axi_verilator>();
-        SocSmoke smoke("smoke", *top, storage->data(), mode);
+        SocSmoke smoke("smoke", *top, storage->data(), memoryBytes, mode,
+                       options);
         if (mode == SmokeMode::Npu) {
             smoke.expectedRegion.assign(expected.begin() + kNpuRegionBase,
                                         expected.begin() + kNpuRegionBase +
@@ -881,7 +1490,7 @@ int sc_main(int argc, char** argv)
                   << " mode=" << modeArg
                   << " firmware=" << firmwarePath
                   << " firmware_bytes=" << firmwareBytes
-                  << " memorySize=" << memory.memorySize() << "\n";
+                  << " memorySize=" << memoryBytes << "\n";
         sc_start();
 
         if (!smoke.ok) {

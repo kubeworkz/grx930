@@ -63,9 +63,10 @@ modules against the public DDR4 DRAMSys config:
 - The Verilator top is clocked at 100 MHz (10 ns per cycle). The bridge is
   stepped on each rising edge and SystemC time advances between edges so
   DRAMSys TLM callbacks can run.
-- Firmware is loaded at address 0 in DRAMSys backing store. The CPU boots
-  through the SoC fabric, fetches its code (32-byte cache-line reads), and
-  drives the selected test.
+- Firmware is loaded at the addresses in its hex image in DRAMSys backing
+  store, up to the 256 MB DDR window. There is no 64 KB loader cap. The CPU
+  boots through the SoC fabric, fetches its code (32-byte cache-line reads),
+  and drives the selected test.
 - `MODE=cpu` (default) runs the CPU DDR smoke firmware. It loads eight 64-bit
   input words at `0x9000`, writes XORed copies to `0x8800`, does byte and word
   stores at `0x8F40`/`0x8F48` to exercise partial `WSTRB`, then writes a
@@ -86,6 +87,38 @@ modules against the public DDR4 DRAMSys config:
   palette from DRAMSys memory, and checks every pixel of all four frames, the
   palette entries, the frame count readback, and the key log at `0x8F30`.
   Firmware writes the `VIDK` tag and `PASS` marker at `0x8F00`.
+- `MODE=doom` runs a free-running video firmware for a Doom-class workload.
+  It does not wait for a firmware PASS marker. It runs until `--max-cycles`
+  is reached (0 or omitted means no limit; the default is no limit in this
+  mode), until Ctrl+C, or until a stop signal. The firmware image can be any
+  size that fits the 256 MB DDR window.
+  - `--wad PATH` preloads a WAD file into DRAM at `--wad-addr` (default
+    `0x00800000`). The WAD and the base address must fit in the DDR window.
+    The harness prints the WAD size and address before the run.
+  - Frame capture reads the live `FB_BASE`, `PALETTE_BASE`, `WIDTH`, `HEIGHT`,
+    and `STRIDE` registers from the video controller. A 320x200 8-bit frame
+    with a 256-entry palette works. Each published frame is written as
+    `frame_<n>.ppm` in the run directory. `--frame-limit N` caps the number
+    of PPM files (0 means no limit).
+  - Host keys come from standard input. On a terminal the harness disables
+    canonical input and echo for the run. Printable bytes and Enter map to
+    key code bytes; arrow keys, Home, End, Insert, Delete, PageUp, and
+    PageDown map to extended key codes (`0x74` right, `0x75` up, `0x72`
+    down, `0x6B` left, `0x6C` home, `0x69` end, `0x70` insert, `0x71`
+    delete, `0x7D` page up, `0x7A` page down). Each key sends a press event
+    and a release event. The release waits for the next published frame or
+    `--key-hold-cycles N` cycles (default 1000000).
+  - The harness prints a summary with the cycle count, published frame
+    count, key presses, key events, and PPM dump count.
+- `MODE=doom_smoke` is the permanent check for the Doom path. The firmware
+  `firmware/soc_doom_smoke.hex` carries a sentinel at `0x0010_0000`, so loading
+  it covers images larger than 64 KB. The test WAD `firmware/soc_doom_smoke.wad`
+  (70,001 bytes) is preloaded at `0x0080_0000`. The run script feeds the host
+  keys `'A'` and Right arrow on stdin. The firmware draws 320x200 frames,
+  waits for four host key events, and holds until the CPU cycle counter passes
+  520,000. The harness checks the `DOOM` result tag, PASS marker, status flags
+  (high firmware sentinel, WAD header, and WAD tail), key log, all five
+  320x200 frames pixel by pixel, and that the run went past 500,000 cycles.
 - `MODE=npu` runs the NPU GEMM smoke firmware. The NPU computes a `3x3x12`
   INT8 GEMM with A at `0xA000`, B at `0xA030`, and C at `0xA078`. The harness
   preloads A and B in DRAMSys backing memory, computes the reference C matrix
@@ -105,7 +138,7 @@ modules against the public DDR4 DRAMSys config:
     monitor observed the unaligned A reads, the 5-beat B read, the 5-beat C
     write, the line-crossing reads/writes, the partial last write beat, and
     only OKAY responses.
-- Both modes check that AXI AR/R/AW/W/B handshakes happened, all responses
+- All modes check that AXI AR/R/AW/W/B handshakes happened, all responses
   were OKAY, and the bridge reported no internal error.
 
 The public DRAMSys repository has no DDR5 memspec. DDR5 needs the licensed
@@ -123,6 +156,10 @@ can run without that license.
   smoke test firmware source and byte-addressed Verilog hex image.
 - `firmware/soc_video_keyboard.S`, `firmware/soc_video_keyboard.hex`: virtual
   display and host keyboard smoke test firmware source and hex image.
+- `firmware/soc_doom_smoke.S`, `firmware/soc_doom_smoke.hex`,
+  `firmware/soc_doom_smoke.wad`: permanent 320x200 Doom-mode smoke firmware,
+  its >64 KB hex image (sentinel at `0x0010_0000`), and its 70,001-byte test
+  WAD.
 - `firmware/bin2hex.py`: converts a raw firmware binary to the byte-addressed
   hex format used by the smoke harness.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
@@ -193,7 +230,8 @@ The script prints `[tb] PASS` and exits 0 when all checks pass. Use
 `BUILD_DIR=/tmp/grx930-bridge-build` to keep the binary out of the worktree.
 
 Run the SoC smoke test (CPU mode is the default; NPU mode uses `MODE=npu`,
-video and keyboard mode uses `MODE=video`):
+video and keyboard smoke mode uses `MODE=video`, and free-running video mode
+uses `MODE=doom`):
 
 ```sh
 cd /path/to/grx930/c930
@@ -201,6 +239,31 @@ VERILATOR_BIN=/path/to/verilator/bin/verilator_bin.exe \
 VERILATOR_INC=/path/to/verilator/share/verilator/include \
 DRAMSYS_ROOT="$HOME/DRAMSys" \
 MODE=npu bash sim/dramsys/run_soc_smoke.sh
+```
+
+Run a Doom-class firmware image with a WAD preload, a 320x200 frame capture,
+and host keys piped on standard input:
+
+```sh
+cd /path/to/grx930/c930
+printf 'A\033[C' | \
+MODE=doom FIRMWARE=/path/to/firmware.hex WAD=/path/to/DOOM1.WAD \
+MAX_CYCLES=600000 FRAME_LIMIT=10 \
+DRAMSYS_ROOT="$HOME/DRAMSys" bash sim/dramsys/run_soc_smoke.sh
+```
+
+`run_soc_smoke.sh` forwards `MAX_CYCLES`, `WAD`, `WAD_ADDR`, `FRAME_LIMIT`,
+and `KEY_HOLD_CYCLES` to the harness. The harness also accepts the same
+settings directly as `--max-cycles`, `--wad`, `--wad-addr`, `--frame-limit`,
+and `--key-hold-cycles`. Use `--help` for the direct usage text.
+
+Run the permanent Doom-mode check (the script supplies the test keys on
+stdin itself):
+
+```sh
+cd /path/to/grx930/c930
+MODE=doom_smoke \
+DRAMSYS_ROOT="$HOME/DRAMSys" bash sim/dramsys/run_soc_smoke.sh
 ```
 
 `VERILATOR_BIN` can also be a native Linux `verilator`. If it is the Windows
@@ -216,7 +279,7 @@ Regenerate the firmware hex images with the xPack RISC-V toolchain:
 ```sh
 cd /path/to/grx930/c930
 TC=toolchain/xpack-riscv-none-elf-gcc-15.2.0-1/bin
-for name in soc_ddr_smoke soc_npu_gemm_smoke soc_video_keyboard; do
+for name in soc_ddr_smoke soc_npu_gemm_smoke soc_video_keyboard soc_doom_smoke; do
   $TC/riscv-none-elf-gcc -march=rv64imac -mabi=lp64 -nostdlib -nostartfiles \
     -Wl,-Ttext=0x0 -Wl,--build-id=none \
     -o /tmp/$name.elf sim/dramsys/firmware/$name.S
@@ -224,4 +287,7 @@ for name in soc_ddr_smoke soc_npu_gemm_smoke soc_video_keyboard; do
   python3 sim/dramsys/firmware/bin2hex.py /tmp/$name.bin \
     sim/dramsys/firmware/$name.hex
 done
+# The Doom smoke image needs its high sentinel after bin2hex.
+printf '@00100000\n88 77 66 55 44 33 22 11\n' >> \
+  sim/dramsys/firmware/soc_doom_smoke.hex
 ```

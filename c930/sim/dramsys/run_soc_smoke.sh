@@ -3,7 +3,17 @@
 #
 # MODE=cpu (default) runs the CPU DDR smoke firmware. MODE=npu runs the
 # NPU GEMM smoke firmware. MODE=video runs the virtual display and keyboard
-# smoke firmware. Override FIRMWARE to use another image.
+# smoke firmware. MODE=doom runs a free-running 320x200 video firmware with
+# host keys read from stdin; it requires FIRMWARE. MODE=doom_smoke runs the
+# permanent 320x200 Doom smoke firmware with its test WAD and feeds the test
+# keys on stdin. Override FIRMWARE to use another image.
+#
+# Optional environment for MODE=doom (and --max-cycles for all modes):
+#   MAX_CYCLES        stop after this many cycles (0 = no limit)
+#   WAD               WAD file to preload into DRAM
+#   WAD_ADDR          WAD DRAM base address (default 0x00800000)
+#   FRAME_LIMIT       write at most this many PPM frames (0 = all)
+#   KEY_HOLD_CYCLES   release a held host key after this many cycles
 #
 # The Verilator model is generated with $VERILATOR_BIN, then compiled in WSL
 # with g++ together with AxiTlmBridge, the SystemC harness, and DRAMSys.
@@ -21,24 +31,40 @@ C930="$(cd "$HERE/../.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$C930/build/soc_dramsys_smoke}"
 CONFIG="${CONFIG:-$HERE/configs/ddr4-bridge-smoke.json}"
 MODE="${MODE:-cpu}"
+DEFAULT_WAD=""
 if [ "$MODE" = "npu" ]; then
   DEFAULT_FIRMWARE="$HERE/firmware/soc_npu_gemm_smoke.hex"
 elif [ "$MODE" = "video" ]; then
   DEFAULT_FIRMWARE="$HERE/firmware/soc_video_keyboard.hex"
+elif [ "$MODE" = "doom" ]; then
+  DEFAULT_FIRMWARE=""
+elif [ "$MODE" = "doom_smoke" ]; then
+  DEFAULT_FIRMWARE="$HERE/firmware/soc_doom_smoke.hex"
+  DEFAULT_WAD="$HERE/firmware/soc_doom_smoke.wad"
 elif [ "$MODE" = "cpu" ]; then
   DEFAULT_FIRMWARE="$HERE/firmware/soc_ddr_smoke.hex"
 else
-  echo "Unknown MODE '$MODE' (use cpu, npu, or video)." >&2
+  echo "Unknown MODE '$MODE' (use cpu, npu, video, doom, or doom_smoke)." >&2
   exit 1
 fi
 FIRMWARE="${FIRMWARE:-$DEFAULT_FIRMWARE}"
+MAX_CYCLES="${MAX_CYCLES:-}"
+WAD="${WAD:-$DEFAULT_WAD}"
+WAD_ADDR="${WAD_ADDR:-}"
+FRAME_LIMIT="${FRAME_LIMIT:-}"
+KEY_HOLD_CYCLES="${KEY_HOLD_CYCLES:-}"
 DRAMSYS_ROOT="${DRAMSYS_ROOT:-$HOME/DRAMSys}"
 JOBS="${JOBS:-2}"
 
 # Resolve caller-supplied relative paths before changing directory.
 case "$BUILD_DIR" in /*) ;; *) BUILD_DIR="$PWD/$BUILD_DIR" ;; esac
 case "$CONFIG" in /*) ;; *) CONFIG="$PWD/$CONFIG" ;; esac
-case "$FIRMWARE" in /*) ;; *) FIRMWARE="$PWD/$FIRMWARE" ;; esac
+if [ -n "$FIRMWARE" ]; then
+  case "$FIRMWARE" in /*) ;; *) FIRMWARE="$PWD/$FIRMWARE" ;; esac
+fi
+if [ -n "$WAD" ]; then
+  case "$WAD" in /*) ;; *) WAD="$PWD/$WAD" ;; esac
+fi
 case "$DRAMSYS_ROOT" in /*) ;; *) DRAMSYS_ROOT="$PWD/$DRAMSYS_ROOT" ;; esac
 
 if [ -z "${VERILATOR_BIN:-}" ]; then
@@ -86,10 +112,23 @@ if [ ! -f "$CONFIG" ]; then
   echo "DRAMSys config not found: $CONFIG" >&2
   exit 1
 fi
+if [ -z "$FIRMWARE" ]; then
+  echo "Set FIRMWARE for MODE=$MODE." >&2
+  exit 1
+fi
 if [ ! -f "$FIRMWARE" ]; then
   echo "Firmware hex not found: $FIRMWARE" >&2
   exit 1
 fi
+if [ -n "$WAD" ] && [ ! -f "$WAD" ]; then
+  echo "WAD not found: $WAD" >&2
+  exit 1
+fi
+
+# Keep the caller's stdin for the simulation; build tools must not drain a
+# piped host key stream in MODE=doom.
+exec 3<&0
+exec </dev/null
 
 GEN_DIR="$BUILD_DIR/gen"
 RUN_DIR="$BUILD_DIR/run"
@@ -192,5 +231,15 @@ g++ -std=c++17 -O1 -pthread \
   -Wl,-rpath,"$DRAMSYS_ROOT/build/lib" \
   -ldramsys -lsystemc -lDRAMPower -lsqlite3
 
+ARGS=("$CONFIG" "$FIRMWARE" "$MODE")
+if [ -n "$MAX_CYCLES" ]; then ARGS+=(--max-cycles "$MAX_CYCLES"); fi
+if [ -n "$WAD" ]; then ARGS+=(--wad "$WAD"); fi
+if [ -n "$WAD_ADDR" ]; then ARGS+=(--wad-addr "$WAD_ADDR"); fi
+if [ -n "$FRAME_LIMIT" ]; then ARGS+=(--frame-limit "$FRAME_LIMIT"); fi
+if [ -n "$KEY_HOLD_CYCLES" ]; then ARGS+=(--key-hold-cycles "$KEY_HOLD_CYCLES"); fi
 cd "$RUN_DIR"
-exec "$BUILD_DIR/tb_soc_dramsys" "$CONFIG" "$FIRMWARE" "$MODE"
+if [ "$MODE" = "doom_smoke" ]; then
+  printf 'A\033[C' | "$BUILD_DIR/tb_soc_dramsys" "${ARGS[@]}"
+  exit $?
+fi
+exec "$BUILD_DIR/tb_soc_dramsys" "${ARGS[@]}" <&3
