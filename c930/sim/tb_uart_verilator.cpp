@@ -24,6 +24,7 @@
 #include "Vc930_soc4_verilator.h"
 #include "Vc930_soc4_verilator___024root.h"
 #include "verilated.h"
+#include "verilated_vcd_c.h"
 
 // ============================================================================
 // Configuration
@@ -44,6 +45,7 @@ static const uint64_t UART_BIT_CYCLES = (53 + 1) * 16;  // divisor 53 at 100 MHz
 
 static uint8_t ddr_mem[MEM_SIZE];
 static uint64_t cycle = 0;
+static VerilatedVcdC *tfp = nullptr;
 
 // UART simulation
 static std::queue<uint8_t> uart_tx_queue;    // Data from firmware TX
@@ -161,6 +163,9 @@ static void clock_tick(Vc930_soc4_verilator *top) {
     top->i_clk = 1;
     top->eval();
     cycle++;
+    if (tfp) {
+        tfp->dump(cycle);
+    }
 }
 
 static void advance_cycles(Vc930_soc4_verilator *top, uint64_t n) {
@@ -275,8 +280,19 @@ static bool wait_for_response(Vc930_soc4_verilator *top,
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
 
+    const char *vcd_env = getenv("UART_VCD");
+    const bool vcd_enabled =
+        vcd_env != nullptr && vcd_env[0] != '\0' && strcmp(vcd_env, "0") != 0;
+
     // Create top module
     Vc930_soc4_verilator *top = new Vc930_soc4_verilator;
+
+    if (vcd_enabled) {
+        Verilated::traceEverOn(true);
+        tfp = new VerilatedVcdC;
+        top->trace(tfp, 99);
+        tfp->open("trace.vcd");
+    }
 
     // Initialize
     top->i_clk = 0;
@@ -285,6 +301,9 @@ int main(int argc, char **argv) {
     top->i_tb_rd_addr = 0;
     top->i_uart_rxd = 1;  // UART idle high
     top->eval();
+    if (tfp) {
+        tfp->dump(0);
+    }
 
     // Load firmware
     const char *firmware_file = "firmware_uart_echo_test.bin";
@@ -324,6 +343,11 @@ int main(int argc, char **argv) {
     printf("Simulation complete.\n");
 
     // Cleanup
+    if (tfp) {
+        tfp->close();
+        delete tfp;
+        tfp = nullptr;
+    }
     top->final();
     delete top;
 

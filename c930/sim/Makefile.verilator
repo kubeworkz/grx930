@@ -100,7 +100,7 @@ clean:
 
 # Run with VCD dump for waveform viewing
 run-vcd: $(SIM_BIN)
-	$(SIM_BIN) $(FIRMWARE)
+	UART_VCD=1 $(SIM_BIN) $(FIRMWARE)
 	gtkwave trace.vcd
 
 # Run with limited cycles
