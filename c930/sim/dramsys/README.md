@@ -154,6 +154,8 @@ default bridge and SoC smoke tests still use DDR4.
 
 - `axi_tlm_bridge.h`, `axi_tlm_bridge.cpp`: the bridge.
 - `tb_axi_tlm_bridge.cpp`: bridge-level SystemC test.
+- `tb_checker_ddr5_unsupported.cpp`: sends an unsupported command to
+  `CheckerDDR5` and checks that the run stops with an error.
 - `tb_soc_dramsys.cpp`: SoC-level SystemC/Verilator/DRAMSys smoke harness.
 - `firmware/soc_ddr_smoke.S`, `firmware/soc_ddr_smoke.hex`: CPU smoke test
   firmware source and byte-addressed Verilog hex image.
@@ -170,6 +172,8 @@ default bridge and SoC smoke tests still use DDR4.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
 - `run_ddr5_negative_tests.sh`: checks that DDR5 configs with same-bank
   refresh, refresh management, or power-down stop with an error.
+- `run_checker_ddr5_unsupported_test.sh`: builds and runs the runtime
+  unsupported-command check for `CheckerDDR5` in WSL.
 - `run_soc_smoke.sh`: builds and runs the SoC-level smoke test in WSL.
 - `configs/ddr4-bridge-smoke.json`: DDR4 test config.
 - `configs/JEDEC_4Gb_DDR4-1866_8bit_A.json`,
@@ -272,6 +276,19 @@ The script creates temporary configs from `configs/ddr5-bridge-smoke.json`
 with same-bank refresh, refresh management, or power-down. Each run must exit
 non-zero with the expected error message. The script prints `[neg] PASS` and
 exits 0 when all three cases pass.
+
+Check that `CheckerDDR5` stops the run when it receives an unsupported
+command:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_checker_ddr5_unsupported_test.sh
+```
+
+The test builds a small harness that creates `CheckerDDR5` from
+`configs/ddr5-bridge-smoke.json` and sends `REFPB`. The run must exit non-zero
+with the unsupported command error. The script prints `[checker-test] PASS`
+and exits 0 on success.
 
 Run the SoC smoke test (CPU mode is the default; NPU mode uses `MODE=npu`,
 video and keyboard smoke mode uses `MODE=video`, and free-running video mode
