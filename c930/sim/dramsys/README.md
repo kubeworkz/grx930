@@ -147,9 +147,11 @@ one rank per channel, all-bank and same-bank refresh, refresh management,
 power-down, and power analysis. It does not model multiple ranks or per-bank,
 per-2-bank, and dual-bank refresh. Unsupported commands stop the simulation.
 The model also stops at startup when the controller config uses an unsupported
-refresh policy or enables refresh management with zero RAA values. It is not
-a full JEDEC DDR5 timing model. The default bridge and SoC smoke tests still
-use DDR4.
+refresh policy or enables refresh management with zero RAA values. Self-refresh
+entry and exit (`SREFEN`, `SREFEX`) are reachable with a closed page policy,
+but power analysis must be off there: DRAMPower 6.3.1 has no DDR5 `SREFEX`
+interface pattern and throws on self-refresh exit. It is not a full JEDEC DDR5
+timing model. The default bridge and SoC smoke tests still use DDR4.
 
 ## Files
 
@@ -187,7 +189,8 @@ use DDR4.
   model.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
-  checkout. It adds `MemSpecDDR5` and `CheckerDDR5` and enables `DDR5_SIM`.
+  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests, and enables
+  `DDR5_SIM`.
 
 ## Bridge test
 

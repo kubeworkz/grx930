@@ -852,8 +852,36 @@ index 0000000..b65172f
 +} // namespace DRAMSys
 +
 +#endif // CHECKERDDR5_H
+diff --git a/src/DRAMSys/recording/database/NBTransportTable.cpp b/src/DRAMSys/recording/database/NBTransportTable.cpp
+index 8e60540..626e082 100644
+--- a/src/DRAMSys/recording/database/NBTransportTable.cpp
++++ b/src/DRAMSys/recording/database/NBTransportTable.cpp
+@@ -64,6 +64,11 @@ NBTransportTable::NBTransportTable(Database& database) : database(database)
+     sqlite3_prepare_v2(database.getDb(), INSERT_PHASE_STRING, -1, &insertPhaseStatement, nullptr);
+ }
+ 
++NBTransportTable::~NBTransportTable()
++{
++    sqlite3_finalize(insertPhaseStatement);
++}
++
+ void NBTransportTable::record(TlmATRecord const& record)
+ {
+     sqlite3_bind_int64(insertPhaseStatement, 1, static_cast<int64_t>(record.time.value()));
+diff --git a/src/DRAMSys/recording/database/NBTransportTable.h b/src/DRAMSys/recording/database/NBTransportTable.h
+index ceb5245..dd1e986 100644
+--- a/src/DRAMSys/recording/database/NBTransportTable.h
++++ b/src/DRAMSys/recording/database/NBTransportTable.h
+@@ -56,6 +56,7 @@ class NBTransportTable
+ {
+ public:
+     NBTransportTable(Database& database);
++    ~NBTransportTable();
+ 
+     void record(TlmATRecord const& record);
+ 
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index df8cecf..93fbc85 100644
+index df8cecf..9fc8d6d 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -7,6 +7,7 @@ add_executable(tests_dramsys
@@ -864,6 +892,14 @@ index df8cecf..93fbc85 100644
      storage/test_storage.cpp
      storage/ListInitiator.cpp
      main.cpp
+@@ -20,6 +21,7 @@ target_link_libraries(tests_dramsys
+     nlohmann_json::nlohmann_json
+     GTest::gtest
+     GTest::gtest_main
++    SQLite3::SQLite3
+ )
+ 
+ gtest_discover_tests(tests_dramsys
 diff --git a/tests/ddr5/config.json b/tests/ddr5/config.json
 new file mode 100644
 index 0000000..d398fd8
@@ -1228,10 +1264,10 @@ index 0000000..b477d81
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..ef77c2f
+index 0000000..43ffe8e
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,580 @@
+@@ -0,0 +1,643 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -1249,9 +1285,11 @@ index 0000000..ef77c2f
 +#include <DRAMUtils/memspec/MemSpec.h>
 +
 +#include <gtest/gtest.h>
++#include <sqlite3.h>
 +
 +#include <algorithm>
 +#include <array>
++#include <filesystem>
 +#include <iostream>
 +#include <optional>
 +#include <string>
@@ -1746,7 +1784,7 @@ index 0000000..ef77c2f
 +        initiator.appendTestTransaction(
 +            {sc_time(i * 200, SC_NS), Command::Write, static_cast<uint64_t>(i) << 12, data});
 +    }
-+    // The idle gap lets the controller enter power-down and self-refresh.
++    // The idle gap lets the controller enter power-down.
 +    initiator.appendTestTransaction({sc_time(45 * 200 + 2000, SC_NS), Command::Read, 0, data});
 +
 +    const sc_time limit(100, SC_US);
@@ -1809,6 +1847,67 @@ index 0000000..ef77c2f
 +    const sc_time limit(15, SC_US);
 +    sc_core::sc_start(limit);
 +    EXPECT_LT(sc_core::sc_time_stamp(), limit);
++}
++
++TEST_F(DDR5SimulationTest, SelfRefreshInStaggeredPowerDown)
++{
++    using sc_core::SC_NS;
++    using sc_core::SC_US;
++    using sc_core::sc_time;
++    using Command = ListInitiator::TestTransactionData::Command;
++
++    constexpr const char* databasePath = "ddr5-self-refresh.tdb";
++    std::filesystem::remove(databasePath);
++
++    DRAMSys::Config::Configuration config = DRAMSys::Config::from_path("ddr5/config.json");
++    // Closed pages let the rank reach precharge power-down, where a refresh tick starts
++    // self-refresh.
++    config.mcconfig.PagePolicy = DRAMSys::Config::PagePolicyType::Closed;
++    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::Staggered;
++    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::SameBank;
++    // DRAMPower 6.3.1 has no DDR5 SREFEX command-bus pattern, so power analysis cannot handle
++    // self-refresh exit.
++    config.simconfig.PowerAnalysis = false;
++    config.simconfig.DatabaseRecording = true;
++    config.simulationid = "ddr5-self-refresh";
++    {
++        DRAMSys::DRAMSys dramsys("DDR5SelfRefresh", config);
++        DRAMSys::PhysicalStorage storage(dramsys.memorySize());
++        dramsys.setBackingStore(storage.data());
++        DRAMSys::MemoryManager memoryManager(true);
++        ListInitiator initiator("initiator", memoryManager);
++        initiator.iSocket.bind(dramsys.tSocket);
++
++        const std::vector<uint8_t> data(64, 0x5A);
++        initiator.appendTestTransaction({sc_time(0, SC_NS), Command::Write, 0, data});
++        // The idle gap crosses a refresh tick; the read then leaves self-refresh.
++        initiator.appendTestTransaction({sc_time(2, SC_US), Command::Read, 0, data});
++
++        const sc_time limit(10, SC_US);
++        sc_core::sc_start(limit);
++        EXPECT_LT(sc_core::sc_time_stamp(), limit);
++    }
++
++    sqlite3* db = nullptr;
++    ASSERT_EQ(sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
++    sqlite3_stmt* statement = nullptr;
++    ASSERT_EQ(sqlite3_prepare_v2(db,
++                                 "SELECT DISTINCT c.name FROM commands c "
++                                 "JOIN command_strobes s ON s.command_id = c.id "
++                                 "WHERE c.name IN ('SREFEN', 'SREFEX')",
++                                 -1,
++                                 &statement,
++                                 nullptr),
++              SQLITE_OK);
++    std::vector<std::string> commands;
++    while (sqlite3_step(statement) == SQLITE_ROW)
++        commands.emplace_back(reinterpret_cast<const char*>(sqlite3_column_text(statement, 0)));
++    sqlite3_finalize(statement);
++    sqlite3_close(db);
++    std::filesystem::remove(databasePath);
++
++    EXPECT_NE(std::find(commands.begin(), commands.end(), "SREFEN"), commands.end());
++    EXPECT_NE(std::find(commands.begin(), commands.end(), "SREFEX"), commands.end());
 +}
 +
 +// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
