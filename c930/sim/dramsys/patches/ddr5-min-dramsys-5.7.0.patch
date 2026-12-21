@@ -72,74 +72,6 @@ index ec77666..34330e6 100644
  
      std::unique_ptr<Arbiter> createArbiter();
  
-diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-new file mode 100644
-index 0000000..7d3b481
---- /dev/null
-+++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-@@ -0,0 +1,62 @@
-+// Minimal DDR5 memory spec: one rank per channel, all-bank refresh, no power-down.
-+
-+#ifndef MEMSPECDDR5_H
-+#define MEMSPECDDR5_H
-+
-+#include "DRAMSys/configuration/memspec/MemSpec.h"
-+
-+#include <DRAMUtils/memspec/standards/MemSpecDDR5.h>
-+
-+#include <systemc>
-+
-+namespace DRAMSys
-+{
-+
-+class MemSpecDDR5 final : public MemSpec
-+{
-+public:
-+    explicit MemSpecDDR5(const DRAMUtils::MemSpec::MemSpecDDR5& memSpec);
-+
-+    const sc_core::sc_time tRAS;
-+    const sc_core::sc_time tRC;
-+    const sc_core::sc_time tRCD;
-+    const sc_core::sc_time tRP;
-+    const sc_core::sc_time tRTP;
-+    const sc_core::sc_time tRL;
-+    const sc_core::sc_time tRPRE;
-+    const sc_core::sc_time tWL;
-+    const sc_core::sc_time tWPRE;
-+    const sc_core::sc_time tWR;
-+    const sc_core::sc_time tRFC;
-+    const sc_core::sc_time tREFI;
-+    const sc_core::sc_time tCCD_S;
-+    const sc_core::sc_time tCCD_L;
-+    const sc_core::sc_time tCCD_M;
-+    const sc_core::sc_time tCCD_S_WR;
-+    const sc_core::sc_time tCCD_L_WR;
-+    const sc_core::sc_time tCCD_L_WR2;
-+    const sc_core::sc_time tCCD_M_WR;
-+    const sc_core::sc_time tRRD_S;
-+    const sc_core::sc_time tRRD_L;
-+    const sc_core::sc_time tFAW;
-+    const sc_core::sc_time tWTR_S;
-+    const sc_core::sc_time tWTR_L;
-+    const sc_core::sc_time tWTR_M;
-+    const sc_core::sc_time tRTRS;
-+
-+    void print() const override;
-+
-+    [[nodiscard]] sc_core::sc_time getRefreshIntervalAB() const override;
-+
-+    [[nodiscard]] sc_core::sc_time
-+    getExecutionTime(Command command, const tlm::tlm_generic_payload& payload) const override;
-+    [[nodiscard]] TimeInterval
-+    getIntervalOnDataStrobe(Command command,
-+                            const tlm::tlm_generic_payload& payload) const override;
-+
-+    [[nodiscard]] bool requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const override;
-+};
-+
-+} // namespace DRAMSys
-+
-+#endif // MEMSPECDDR5_H
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
 new file mode 100644
 index 0000000..162f6b9
@@ -297,64 +229,74 @@ index 0000000..162f6b9
 +}
 +
 +} // namespace DRAMSys
-diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
+diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
 new file mode 100644
-index 0000000..52437f8
+index 0000000..7d3b481
 --- /dev/null
-+++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
-@@ -0,0 +1,52 @@
-+// Minimal DDR5 timing checker: single rank, all-bank refresh, no power-down.
++++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
+@@ -0,0 +1,62 @@
++// Minimal DDR5 memory spec: one rank per channel, all-bank refresh, no power-down.
 +
-+#ifndef CHECKERDDR5_H
-+#define CHECKERDDR5_H
++#ifndef MEMSPECDDR5_H
++#define MEMSPECDDR5_H
 +
-+#include "DRAMSys/controller/checker/CheckerIF.h"
-+#include "DRAMSys/configuration/memspec/MemSpecDDR5.h"
-+#include "DRAMSys/controller/McConfig.h"
++#include "DRAMSys/configuration/memspec/MemSpec.h"
 +
-+#include <queue>
++#include <DRAMUtils/memspec/standards/MemSpecDDR5.h>
++
++#include <systemc>
 +
 +namespace DRAMSys
 +{
 +
-+class CheckerDDR5 final : public CheckerIF
++class MemSpecDDR5 final : public MemSpec
 +{
 +public:
-+    CheckerDDR5(const MemSpecDDR5& memSpec, const McConfig& config);
-+    [[nodiscard]] sc_core::sc_time timeToSatisfyConstraints(Command command, const tlm::tlm_generic_payload& payload, int controllerID) const override;
-+    void insert(Command command, const tlm::tlm_generic_payload& payload, int controllerID) override;
++    explicit MemSpecDDR5(const DRAMUtils::MemSpec::MemSpecDDR5& memSpec);
 +
-+private:
-+    const MemSpecDDR5& memSpec;
++    const sc_core::sc_time tRAS;
++    const sc_core::sc_time tRC;
++    const sc_core::sc_time tRCD;
++    const sc_core::sc_time tRP;
++    const sc_core::sc_time tRTP;
++    const sc_core::sc_time tRL;
++    const sc_core::sc_time tRPRE;
++    const sc_core::sc_time tWL;
++    const sc_core::sc_time tWPRE;
++    const sc_core::sc_time tWR;
++    const sc_core::sc_time tRFC;
++    const sc_core::sc_time tREFI;
++    const sc_core::sc_time tCCD_S;
++    const sc_core::sc_time tCCD_L;
++    const sc_core::sc_time tCCD_M;
++    const sc_core::sc_time tCCD_S_WR;
++    const sc_core::sc_time tCCD_L_WR;
++    const sc_core::sc_time tCCD_L_WR2;
++    const sc_core::sc_time tCCD_M_WR;
++    const sc_core::sc_time tRRD_S;
++    const sc_core::sc_time tRRD_L;
++    const sc_core::sc_time tFAW;
++    const sc_core::sc_time tWTR_S;
++    const sc_core::sc_time tWTR_L;
++    const sc_core::sc_time tWTR_M;
++    const sc_core::sc_time tRTRS;
 +
-+    sc_core::sc_time tBURST;
-+    sc_core::sc_time tRDWR;
-+    sc_core::sc_time tWRRD_S;
-+    sc_core::sc_time tWRRD_L;
-+    sc_core::sc_time tRDAACT;
-+    sc_core::sc_time tWRPRE;
-+    sc_core::sc_time tWRAACT;
++    void print() const override;
 +
-+    template<typename T>
-+    using CommandArray = std::array<T, Command::END_ENUM>;
-+    template<typename T>
-+    using BankVector = ControllerVector<Bank, T>;
-+    template<typename T>
-+    using BankGroupVector = ControllerVector<BankGroup, T>;
-+    template<typename T>
-+    using RankVector = ControllerVector<Rank, T>;
++    [[nodiscard]] sc_core::sc_time getRefreshIntervalAB() const override;
 +
-+    CommandArray<BankVector<sc_core::sc_time>> nextCommandByBank;
-+    CommandArray<BankGroupVector<sc_core::sc_time>> nextCommandByBankGroup;
-+    CommandArray<RankVector<sc_core::sc_time>> nextCommandByRank;
++    [[nodiscard]] sc_core::sc_time
++    getExecutionTime(Command command, const tlm::tlm_generic_payload& payload) const override;
++    [[nodiscard]] TimeInterval
++    getIntervalOnDataStrobe(Command command,
++                            const tlm::tlm_generic_payload& payload) const override;
 +
-+    RankVector<std::queue<sc_core::sc_time>> last4ActivatesOnRank;
-+    std::vector<sc_core::sc_time> nextCommandOnBus;
++    [[nodiscard]] bool requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const override;
 +};
 +
 +} // namespace DRAMSys
 +
-+#endif // CHECKERDDR5_H
++#endif // MEMSPECDDR5_H
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.cpp b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
 new file mode 100644
 index 0000000..dc38240
@@ -647,3 +589,484 @@ index 0000000..dc38240
 +}
 +
 +} // namespace DRAMSys
+diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
+new file mode 100644
+index 0000000..52437f8
+--- /dev/null
++++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
+@@ -0,0 +1,52 @@
++// Minimal DDR5 timing checker: single rank, all-bank refresh, no power-down.
++
++#ifndef CHECKERDDR5_H
++#define CHECKERDDR5_H
++
++#include "DRAMSys/controller/checker/CheckerIF.h"
++#include "DRAMSys/configuration/memspec/MemSpecDDR5.h"
++#include "DRAMSys/controller/McConfig.h"
++
++#include <queue>
++
++namespace DRAMSys
++{
++
++class CheckerDDR5 final : public CheckerIF
++{
++public:
++    CheckerDDR5(const MemSpecDDR5& memSpec, const McConfig& config);
++    [[nodiscard]] sc_core::sc_time timeToSatisfyConstraints(Command command, const tlm::tlm_generic_payload& payload, int controllerID) const override;
++    void insert(Command command, const tlm::tlm_generic_payload& payload, int controllerID) override;
++
++private:
++    const MemSpecDDR5& memSpec;
++
++    sc_core::sc_time tBURST;
++    sc_core::sc_time tRDWR;
++    sc_core::sc_time tWRRD_S;
++    sc_core::sc_time tWRRD_L;
++    sc_core::sc_time tRDAACT;
++    sc_core::sc_time tWRPRE;
++    sc_core::sc_time tWRAACT;
++
++    template<typename T>
++    using CommandArray = std::array<T, Command::END_ENUM>;
++    template<typename T>
++    using BankVector = ControllerVector<Bank, T>;
++    template<typename T>
++    using BankGroupVector = ControllerVector<BankGroup, T>;
++    template<typename T>
++    using RankVector = ControllerVector<Rank, T>;
++
++    CommandArray<BankVector<sc_core::sc_time>> nextCommandByBank;
++    CommandArray<BankGroupVector<sc_core::sc_time>> nextCommandByBankGroup;
++    CommandArray<RankVector<sc_core::sc_time>> nextCommandByRank;
++
++    RankVector<std::queue<sc_core::sc_time>> last4ActivatesOnRank;
++    std::vector<sc_core::sc_time> nextCommandOnBus;
++};
++
++} // namespace DRAMSys
++
++#endif // CHECKERDDR5_H
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index df8cecf..93fbc85 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -7,6 +7,7 @@ add_executable(tests_dramsys
+     cache/tests_cache.cpp
+     cache/TargetMemory.cpp
+     cache/CacheInitiator.cpp
++    ddr5/test_ddr5.cpp
+     storage/test_storage.cpp
+     storage/ListInitiator.cpp
+     main.cpp
+diff --git a/tests/ddr5/ddr5-16Gbx8-4800.json b/tests/ddr5/ddr5-16Gbx8-4800.json
+new file mode 100644
+index 0000000..cb554fb
+--- /dev/null
++++ b/tests/ddr5/ddr5-16Gbx8-4800.json
+@@ -0,0 +1,138 @@
++{
++    "memspec": {
++        "memoryId": "DDR5_16Gb_x8_4800B",
++        "memoryType": "DDR5",
++        "memarchitecturespec": {
++            "nbrOfChannels": 1,
++            "nbrOfDevices": 4,
++            "nbrOfRanks": 1,
++            "nbrOfDIMMRanks": 1,
++            "nbrOfPhysicalRanks": 1,
++            "nbrOfLogicalRanks": 1,
++            "nbrOfBanks": 32,
++            "nbrOfBankGroups": 8,
++            "nbrOfRows": 65536,
++            "nbrOfColumns": 1024,
++            "burstLength": 16,
++            "maxBurstLength": 16,
++            "dataRate": 2,
++            "width": 8,
++            "RefMode": 1,
++            "cmdMode": 0,
++            "RAAIMT": 0,
++            "RAAMMT": 0,
++            "RAADEC": 0
++        },
++        "mempowerspec": {
++            "vdd": 1.1,
++            "idd0": 56.25e-3,
++            "idd2n": 33.75e-3,
++            "idd3n": 39.5e-3,
++            "idd4r": 157.5e-3,
++            "idd4w": 135.0e-3,
++            "idd5b": 118.0e-3,
++            "idd5c": 110.0e-3,
++            "idd5f": 135.0e-3,
++            "idd6n": 20.25e-3,
++            "idd2p": 17.0e-3,
++            "idd3p": 22.5e-3,
++            "vpp": 1.8,
++            "ipp0": 4.05e-3,
++            "ipp2n": 0.0,
++            "ipp3n": 0.0,
++            "ipp4r": 0.0,
++            "ipp4w": 0.0,
++            "ipp5b": 0.0,
++            "ipp5c": 0.0,
++            "ipp5f": 0.0,
++            "ipp6n": 2.6e-3,
++            "ipp2p": 17.0e-3,
++            "ipp3p": 22.5e-3,
++            "vddq": 1.1,
++            "iBeta_vdd": 56.25e-3,
++            "iBeta_vpp": 4.05e-3
++        },
++        "memtimingspec": {
++            "tCK": 4.166666666666667e-10,
++            "RAS": 77,
++            "RCD": 39,
++            "RTP": 18,
++            "WL": 38,
++            "WR": 72,
++            "RP": 39,
++            "PPD": 2,
++            "RL": 40,
++            "RPRE": 1,
++            "RPST": 1,
++            "RDDQS": 0,
++            "WPRE": 2,
++            "WPST": 1,
++            "CCD_L_slr": 12,
++            "CCD_L_WR_slr": 48,
++            "CCD_L_WR2_slr": 24,
++            "CCD_M_slr": 12,
++            "CCD_M_WR_slr": 24,
++            "CCD_S_slr": 8,
++            "CCD_S_WR_slr": 8,
++            "CCD_dlr": 0,
++            "CCD_WR_dlr": 0,
++            "CCD_WR_dpr": 0,
++            "RRD_L_slr": 12,
++            "RRD_S_slr": 8,
++            "RRD_dlr": 0,
++            "FAW_slr": 32,
++            "FAW_dlr": 0,
++            "WTR_L": 24,
++            "WTR_M": 24,
++            "WTR_S": 6,
++            "RFC1_slr": 708,
++            "RFC2_slr": 384,
++            "RFC1_dlr": 0,
++            "RFC2_dlr": 0,
++            "RFC1_dpr": 0,
++            "RFC2_dpr": 0,
++            "RFCsb_slr": 312,
++            "RFCsb_dlr": 0,
++            "REFI1": 9360,
++            "REFI2": 4680,
++            "REFISB": 2340,
++            "REFSBRD_slr": 72,
++            "REFSBRD_dlr": 0,
++            "RTRS": 2,
++            "CPDED": 12,
++            "PD": 18,
++            "XP": 18,
++            "ACTPDEN": 2,
++            "PRPDEN": 2,
++            "REFPDEN": 2
++        },
++        "bankwisespec": {
++            "factRho": 1.0
++        },
++        "memimpedancespec": {
++            "ck_termination": true,
++            "ck_R_eq": 1e6,
++            "ck_dyn_E": 1e-12,
++            "ca_termination": true,
++            "ca_R_eq": 1e6,
++            "ca_dyn_E": 1e-12,
++            "rdq_termination": true,
++            "rdq_R_eq": 1e6,
++            "rdq_dyn_E": 1e-12,
++            "wdq_termination": true,
++            "wdq_R_eq": 1e6,
++            "wdq_dyn_E": 1e-12,
++            "wdqs_termination": true,
++            "wdqs_R_eq": 1e6,
++            "wdqs_dyn_E": 1e-12,
++            "rdqs_termination": true,
++            "rdqs_R_eq": 1e6,
++            "rdqs_dyn_E": 1e-12
++        },
++        "dataratespec": {
++            "ca_bus_rate": 2,
++            "dq_bus_rate": 2,
++            "dqs_bus_rate": 2
++        }
++    }
++}
+diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
+new file mode 100644
+index 0000000..daebf8e
+--- /dev/null
++++ b/tests/ddr5/test_ddr5.cpp
+@@ -0,0 +1,261 @@
++#include "util/SystemCTest.h"
++
++#include <DRAMSys/common/dramExtensions.h>
++#include <DRAMSys/configuration/json/McConfig.h>
++#include <DRAMSys/configuration/memspec/MemSpecDDR5.h>
++#include <DRAMSys/controller/McConfig.h>
++#include <DRAMSys/controller/checker/CheckerDDR5.h>
++
++#include <DRAMUtils/memspec/MemSpec.h>
++
++#include <gtest/gtest.h>
++
++#include <array>
++#include <iostream>
++#include <optional>
++#include <string>
++
++// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
++
++using namespace sc_core;
++
++namespace
++{
++
++constexpr std::string_view kMemSpecPath = "ddr5/ddr5-16Gbx8-4800.json";
++
++std::optional<DRAMUtils::MemSpec::MemSpecVariant> parseDDR5MemSpec()
++{
++    return DRAMUtils::parse_memspec_from_file(kMemSpecPath);
++}
++
++DRAMSys::Config::McConfig defaultMcConfig()
++{
++    return {};
++}
++
++void setPayloadBank(tlm::tlm_generic_payload& payload, std::size_t bank)
++{
++    DRAMSys::ControllerExtension::setExtension(payload,
++                                               0,
++                                               DRAMSys::Rank(0),
++                                               DRAMSys::Stack(0),
++                                               DRAMSys::BankGroup(0),
++                                               DRAMSys::Bank(bank),
++                                               DRAMSys::Row(0),
++                                               DRAMSys::Column(0),
++                                               16,
++                                               DRAMSys::Bank(0));
++}
++
++// SystemC reports to stdout, but GoogleTest captures stderr in death tests.
++void redirectStdoutToStderr()
++{
++    std::cout.flush();
++    std::cout.rdbuf(std::cerr.rdbuf());
++}
++
++void constructChecker(const DRAMSys::MemSpecDDR5& memSpec,
++                      const DRAMSys::Config::McConfig& configJson)
++{
++    redirectStdoutToStderr();
++    const DRAMSys::McConfig mcConfig(configJson, memSpec.tCK);
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++}
++
++void sendUnsupportedInsert(DRAMSys::CheckerDDR5& checker,
++                           const tlm::tlm_generic_payload& payload)
++{
++    redirectStdoutToStderr();
++    checker.insert(DRAMSys::Command::REFPB, payload, 0);
++}
++
++void sendUnsupportedCheck(const DRAMSys::CheckerDDR5& checker,
++                          const tlm::tlm_generic_payload& payload)
++{
++    redirectStdoutToStderr();
++    static_cast<void>(
++        checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0));
++}
++
++} // namespace
++
++class DDR5DeathTest : public testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        savedStyle = ::testing::FLAGS_gtest_death_test_style;
++        // Forked death tests hang after SystemC simulation tests.
++        ::testing::FLAGS_gtest_death_test_style = "threadsafe";
++    }
++
++    void TearDown() override { ::testing::FLAGS_gtest_death_test_style = savedStyle; }
++
++    std::string savedStyle;
++};
++
++TEST(DDR5MemSpec, Architecture)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++
++    EXPECT_EQ(memSpec.memoryType, "DDR5");
++    EXPECT_EQ(memSpec.numberOfChannels, 1);
++    EXPECT_EQ(memSpec.ranksPerChannel, 1);
++    EXPECT_EQ(memSpec.banksPerRank, 32);
++    EXPECT_EQ(memSpec.groupsPerRank, 8);
++    EXPECT_EQ(memSpec.banksPerGroup, 4);
++    EXPECT_EQ(memSpec.devicesPerRank, 4);
++    EXPECT_EQ(memSpec.bitWidth, 8);
++    EXPECT_EQ(memSpec.dataBusWidth, 32);
++    EXPECT_EQ(memSpec.defaultBurstLength, 16);
++    EXPECT_EQ(memSpec.defaultBytesPerBurst, 64);
++    EXPECT_EQ(memSpec.getSimMemSizeInBytes(), 8589934592ULL);
++    EXPECT_DOUBLE_EQ(memSpec.getCommandLengthInCycles(DRAMSys::Command::RD), 2.0);
++    EXPECT_EQ(memSpec.getCommandLength(DRAMSys::Command::RD), memSpec.tCK * 2.0);
++}
++
++TEST(DDR5MemSpec, Timing)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const sc_time tBurst = memSpec.tCK * 8.0; // BL16 at data rate 2
++    tlm::tlm_generic_payload payload;
++
++    EXPECT_EQ(memSpec.tRAS, memSpec.tCK * 77.0);
++    EXPECT_EQ(memSpec.tRP, memSpec.tCK * 39.0);
++    EXPECT_EQ(memSpec.tRCD, memSpec.tCK * 39.0);
++    EXPECT_EQ(memSpec.tRC, memSpec.tCK * 116.0);
++    EXPECT_EQ(memSpec.tRFC, memSpec.tCK * 708.0);
++    EXPECT_EQ(memSpec.tREFI, memSpec.tCK * 9360.0);
++    EXPECT_EQ(memSpec.getRefreshIntervalAB(), memSpec.tREFI);
++
++    EXPECT_EQ(memSpec.getExecutionTime(DRAMSys::Command::PREPB, payload), memSpec.tRP);
++    EXPECT_EQ(memSpec.getExecutionTime(DRAMSys::Command::ACT, payload), memSpec.tRCD);
++    EXPECT_EQ(memSpec.getExecutionTime(DRAMSys::Command::RD, payload), memSpec.tRL + tBurst);
++    EXPECT_EQ(memSpec.getExecutionTime(DRAMSys::Command::WR, payload), memSpec.tWL + tBurst);
++    EXPECT_EQ(memSpec.getExecutionTime(DRAMSys::Command::REFAB, payload), memSpec.tRFC);
++
++    const auto readStrobe = memSpec.getIntervalOnDataStrobe(DRAMSys::Command::RD, payload);
++    EXPECT_EQ(readStrobe.start, memSpec.tRL);
++    EXPECT_EQ(readStrobe.end, memSpec.tRL + tBurst);
++    const auto writeStrobe = memSpec.getIntervalOnDataStrobe(DRAMSys::Command::WR, payload);
++    EXPECT_EQ(writeStrobe.start, memSpec.tWL);
++    EXPECT_EQ(writeStrobe.end, memSpec.tWL + tBurst);
++}
++
++TEST(DDR5MemSpec, MaskedWrite)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++
++    tlm::tlm_generic_payload payload;
++    std::array<unsigned char, 64> byteEnables{};
++    byteEnables.fill(TLM_BYTE_ENABLED);
++    payload.set_byte_enable_ptr(byteEnables.data());
++    payload.set_byte_enable_length(byteEnables.size());
++    EXPECT_FALSE(memSpec.requiresMaskedWrite(payload));
++
++    byteEnables[0] = TLM_BYTE_DISABLED;
++    EXPECT_TRUE(memSpec.requiresMaskedWrite(payload));
++}
++
++TEST(DDR5Checker, ConstraintsAfterActivate)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT, payload, 0), SC_ZERO_TIME);
++    checker.insert(DRAMSys::Command::ACT, payload, 0);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PREPB, payload, 0), memSpec.tRAS);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, payload, 0), memSpec.tRCD);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT, payload, 0), memSpec.tRC);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::REFAB, payload, 0), memSpec.tRC);
++}
++
++TEST(DDR5Checker, ConstraintsAfterRead)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    const sc_time tBurst = memSpec.tCK * 8.0; // BL16 at data rate 2
++
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++    checker.insert(DRAMSys::Command::RD, payload, 0);
++
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PREPB, payload, 0), memSpec.tRTP);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, payload, 0), memSpec.tCCD_L);
++
++    const sc_time tRDWR =
++        ((memSpec.tRL + tBurst + memSpec.tCK) - memSpec.tWL) + memSpec.tWPRE;
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, payload, 0), tRDWR);
++
++    tlm::tlm_generic_payload otherBankPayload;
++    setPayloadBank(otherBankPayload, 1);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT, otherBankPayload, 0),
++              memSpec.getCommandLength(DRAMSys::Command::RD));
++}
++
++TEST_F(DDR5DeathTest, UnsupportedCommandsStop)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    tlm::tlm_generic_payload payload;
++
++    EXPECT_DEATH(sendUnsupportedInsert(checker, payload),
++                 "Command not supported by the minimal DDR5 model: REFPB");
++    EXPECT_DEATH(sendUnsupportedCheck(checker, payload),
++                 "Command not supported by the minimal DDR5 model: RFMAB");
++}
++
++TEST_F(DDR5DeathTest, UnsupportedConfigStops)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++
++    auto sameBank = defaultMcConfig();
++    sameBank.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::SameBank;
++    EXPECT_DEATH(constructChecker(memSpec, sameBank), "supports only all-bank refresh");
++
++    auto refreshManagement = defaultMcConfig();
++    refreshManagement.RefreshManagement = true;
++    EXPECT_DEATH(constructChecker(memSpec, refreshManagement),
++                 "does not support refresh management");
++
++    auto powerDown = defaultMcConfig();
++    powerDown.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::Staggered;
++    EXPECT_DEATH(constructChecker(memSpec, powerDown), "does not support power-down");
++}
++
++// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
