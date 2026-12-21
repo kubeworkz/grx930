@@ -869,6 +869,64 @@ index 0000000..b65172f
 +} // namespace DRAMSys
 +
 +#endif // CHECKERDDR5_H
+diff --git a/src/DRAMSys/power/DRAMPowerAdapter.cpp b/src/DRAMSys/power/DRAMPowerAdapter.cpp
+index 07d4ceb..e40fc23 100644
+--- a/src/DRAMSys/power/DRAMPowerAdapter.cpp
++++ b/src/DRAMSys/power/DRAMPowerAdapter.cpp
+@@ -74,10 +74,13 @@ DRAMPowerAdapter::PowerData DRAMPowerAdapter::computePowerData()
+     std::visit(
+         [this, &data](auto& var)
+         {
+-            data.coreEnergy = var.calcCoreEnergy(var.getLastCommandTime()).total();
+-            data.interfaceEnergy = var.calcInterfaceEnergy(var.getLastCommandTime()).total();
++            const auto lastCommandTime = var.getLastCommandTime();
++            const auto coreEnergy = var.calcCoreEnergy(lastCommandTime);
++            data.coreEnergy = coreEnergy.total();
++            data.selfRefreshEnergy = coreEnergy.E_sref;
++            data.interfaceEnergy = var.calcInterfaceEnergy(lastCommandTime).total();
+             data.totalEnergy = data.coreEnergy + data.interfaceEnergy;
+-            double time = var.getLastCommandTime();
++            double time = lastCommandTime;
+             time *= tCK.to_seconds();
+             data.averagePower = data.totalEnergy / time;
+         },
+@@ -91,6 +94,8 @@ DRAMPowerAdapter::PowerStats::PowerStats(DRAMPowerAdapter const& adapter) :
+         "TotalEnergy", "Total energy consumed by the memory", Stats::Quantity::Energy)),
+     coreEnergy(addStat<Stats::ScalarStat>(
+         "CoreEnergy", "Energy consumed by the memory core", Stats::Quantity::Energy)),
++    selfRefreshEnergy(addStat<Stats::ScalarStat>(
++        "SelfRefreshEnergy", "Energy consumed by the memory during self-refresh", Stats::Quantity::Energy)),
+     interfaceEnergy(addStat<Stats::ScalarStat>(
+         "InterfaceEnergy", "Energy consumed by the memory interface", Stats::Quantity::Energy)),
+     averagePower(addStat<Stats::ScalarStat>(
+@@ -103,6 +108,7 @@ void DRAMPowerAdapter::updateStats()
+     PowerData data = computePowerData();
+     stats.totalEnergy = data.totalEnergy;
+     stats.coreEnergy = data.coreEnergy;
++    stats.selfRefreshEnergy = data.selfRefreshEnergy;
+     stats.interfaceEnergy = data.interfaceEnergy;
+     stats.averagePower = data.averagePower;
+ }
+diff --git a/src/DRAMSys/power/DRAMPowerAdapter.h b/src/DRAMSys/power/DRAMPowerAdapter.h
+index b0d7da5..29610d0 100644
+--- a/src/DRAMSys/power/DRAMPowerAdapter.h
++++ b/src/DRAMSys/power/DRAMPowerAdapter.h
+@@ -88,6 +88,7 @@ private:
+         double coreEnergy = 0;
+         double interfaceEnergy = 0;
+         double totalEnergy = 0;
++        double selfRefreshEnergy = 0;
+         double averagePower = 0;
+     };
+ 
+@@ -98,6 +99,7 @@ private:
+     public:
+         Stats::ScalarStat& totalEnergy;
+         Stats::ScalarStat& coreEnergy;
++        Stats::ScalarStat& selfRefreshEnergy;
+         Stats::ScalarStat& interfaceEnergy;
+         Stats::ScalarStat& averagePower;
+ 
 diff --git a/src/DRAMSys/recording/database/NBTransportTable.cpp b/src/DRAMSys/recording/database/NBTransportTable.cpp
 index 8e60540..626e082 100644
 --- a/src/DRAMSys/recording/database/NBTransportTable.cpp
@@ -1281,10 +1339,10 @@ index 0000000..b477d81
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..2bd0ec3
+index 0000000..bd1f9e7
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,679 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -1376,31 +1434,58 @@ index 0000000..2bd0ec3
 +        checker.timeToSatisfyConstraints(DRAMSys::Command::REFDB, payload, 0));
 +}
 +
-+void expectNonzeroTotalEnergy(DRAMSys::DRAMSys& dramsys)
++struct PowerStats
 +{
++    double totalEnergy = 0.0;
++    double selfRefreshEnergy = 0.0;
++    bool foundTotalEnergy = false;
++    bool foundSelfRefreshEnergy = false;
++};
++
++PowerStats readPowerStats(DRAMSys::DRAMSys& dramsys)
++{
++    PowerStats values;
 +    sc_core::sc_object* powerObj = nullptr;
 +    for (auto* child : dramsys.get_child_objects())
 +    {
 +        if (std::string_view(child->basename()) == "drampoweradapter0")
 +            powerObj = child;
 +    }
-+    ASSERT_NE(powerObj, nullptr);
++    EXPECT_NE(powerObj, nullptr);
++    if (powerObj == nullptr)
++        return values;
 +    auto* provider = dynamic_cast<DRAMSys::Stats::StatsProvider*>(powerObj);
-+    ASSERT_NE(provider, nullptr);
++    EXPECT_NE(provider, nullptr);
++    if (provider == nullptr)
++        return values;
 +    provider->updateStats();
-+    const auto& group = provider->getStatGroup();
-+    bool foundTotalEnergy = false;
-+    for (const auto& stat : group.stats)
++    for (const auto& stat : provider->getStatGroup().stats)
 +    {
++        if (stat->name != "TotalEnergy" && stat->name != "SelfRefreshEnergy")
++            continue;
++        const auto* scalar = dynamic_cast<const DRAMSys::Stats::ScalarStat*>(stat.get());
++        EXPECT_NE(scalar, nullptr);
++        if (scalar == nullptr)
++            continue;
 +        if (stat->name == "TotalEnergy")
 +        {
-+            const auto* scalar = dynamic_cast<const DRAMSys::Stats::ScalarStat*>(stat.get());
-+            ASSERT_NE(scalar, nullptr);
-+            EXPECT_GT(scalar->value, 0.0);
-+            foundTotalEnergy = true;
++            values.totalEnergy = scalar->value;
++            values.foundTotalEnergy = true;
++        }
++        else
++        {
++            values.selfRefreshEnergy = scalar->value;
++            values.foundSelfRefreshEnergy = true;
 +        }
 +    }
-+    EXPECT_TRUE(foundTotalEnergy);
++    return values;
++}
++
++void expectNonzeroTotalEnergy(DRAMSys::DRAMSys& dramsys)
++{
++    const PowerStats stats = readPowerStats(dramsys);
++    EXPECT_TRUE(stats.foundTotalEnergy);
++    EXPECT_GT(stats.totalEnergy, 0.0);
 +}
 +
 +} // namespace
@@ -1905,7 +1990,13 @@ index 0000000..2bd0ec3
 +        const sc_time limit(10, SC_US);
 +        sc_core::sc_start(limit);
 +        EXPECT_LT(sc_core::sc_time_stamp(), limit);
-+        expectNonzeroTotalEnergy(dramsys);
++        const PowerStats stats = readPowerStats(dramsys);
++        EXPECT_TRUE(stats.foundTotalEnergy);
++        EXPECT_GT(stats.totalEnergy, 0.0);
++        EXPECT_TRUE(stats.foundSelfRefreshEnergy);
++        EXPECT_GT(stats.selfRefreshEnergy, 0.0);
++        // Total energy must include the self-refresh energy, not only the access energy.
++        EXPECT_GE(stats.totalEnergy, stats.selfRefreshEnergy);
 +    }
 +
 +    sqlite3* db = nullptr;
