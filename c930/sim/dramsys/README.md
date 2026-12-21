@@ -252,6 +252,20 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build -j2
 ```
 
+To build and run the DDR5 unit tests, enable tests at configure time (tests are
+off by default), build `tests_dramsys`, and run the DDR5 tests from the tests
+directory:
+
+```sh
+cd /path/to/DRAMSys
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DDRAMSYS_BUILD_CLI=OFF -DDRAMSYS_USE_EXTENSIONS=OFF \
+  -DDRAMSYS_BUILD_TESTS=ON
+cmake --build build --target tests_dramsys -j2
+cd tests
+../build/bin/tests_dramsys --gtest_filter='DDR5*'
+```
+
 Run the bridge test on the DDR5 config:
 
 ```sh
