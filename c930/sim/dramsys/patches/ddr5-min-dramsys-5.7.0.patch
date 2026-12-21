@@ -1,3 +1,20 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8fc5662..1061bf8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -145,9 +145,11 @@ if (DRAMSYS_USE_FETCH_CONTENT_DRAMPOWER)
+     if (DRAMSYS_INSTALL)
+         set(DRAMPOWER_INSTALL ON)
+     endif()
++    # Pinned to v6.3.1 plus the DDR5 SREFEX command-bus pattern; return to the
++    # upstream tag after a DRAMPower release includes it.
+     FetchContent_Declare(
+         DRAMPower
+-        URL "https://github.com/tukl-msd/DRAMPower/archive/refs/tags/v6.3.1.tar.gz"
++        URL "https://github.com/kubeworkz/DRAMPower/archive/f96b253b831cb11c63340cfb7a8a10fc62b121b3.tar.gz"
+         OVERRIDE_FIND_PACKAGE
+     )
+     FetchContent_MakeAvailable(DRAMPower)
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 5fad502..7f32b71 100644
 --- a/src/CMakeLists.txt
@@ -1264,10 +1281,10 @@ index 0000000..b477d81
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..43ffe8e
+index 0000000..91b37b5
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,640 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -1865,9 +1882,6 @@ index 0000000..43ffe8e
 +    config.mcconfig.PagePolicy = DRAMSys::Config::PagePolicyType::Closed;
 +    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::Staggered;
 +    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::SameBank;
-+    // DRAMPower 6.3.1 has no DDR5 SREFEX command-bus pattern, so power analysis cannot handle
-+    // self-refresh exit.
-+    config.simconfig.PowerAnalysis = false;
 +    config.simconfig.DatabaseRecording = true;
 +    config.simulationid = "ddr5-self-refresh";
 +    {
