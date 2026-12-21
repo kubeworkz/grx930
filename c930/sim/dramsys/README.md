@@ -152,12 +152,17 @@ entry and exit (`SREFEN`, `SREFEX`) are reachable with a closed page policy and
 work with power analysis on: the patch pins DRAMPower to a v6.3.1-based commit
 that adds the missing DDR5 `SREFEX` command-bus pattern.
 
-DRAMUtils v1.16.0 has no DDR5 self-refresh timing fields. The patch adds
-`cmake/patches/ApplyDramutilsDdr5Timing.cmake` and runs it from the CMake
-fetch step to add `CSL` and `DLLK` to the fetched DRAMUtils `MemSpecDDR5`
-header. DDR5 memory spec files must set both fields. The provided DDR5 configs
-use `CSL = 24` and `DLLK = 1536`. The default bridge and SoC smoke tests still
-use DDR4.
+DRAMUtils v1.16.0 has no DDR5 self-refresh or mode-register timing fields. The
+patch adds `cmake/patches/ApplyDramutilsDdr5Timing.cmake` and runs it from the
+CMake fetch step to add `CSL`, `DLLK`, `MRR`, `MRR_p`, `MRW`, `MRD`, `DFE`,
+`MPC_Delay`, `MPC_CS`, `VrefCA_Delay`, `VrefCS_Delay`, `ZQCAL`, and `ZQLAT`
+to the fetched DRAMUtils `MemSpecDDR5` header. It also splits the timing spec
+JSON field list so it stays under the preprocessor argument limit. DDR5
+memory spec files must set all of these fields. The provided DDR5 config uses
+`CSL = 24`, `DLLK = 1536`, `MRR = 34`, `MRR_p = 8`, `MRW = 12`, `MRD = 34`,
+`DFE = 192`, `MPC_Delay = 34`, `MPC_CS = 4`, `VrefCA_Delay = 34`,
+`VrefCS_Delay = 34`, `ZQCAL = 2400`, and `ZQLAT = 72`. `MPC_CS` must be
+between 3.5 and 8 nCK. The default bridge and SoC smoke tests still use DDR4.
 
 `CheckerDDR5` checks these DDR5 timings:
 
@@ -186,11 +191,33 @@ use DDR4.
   constrain `PRESB` with `tRFC`.
 - Self-refresh entry (`SREFEN`) uses `tCSL` to `SREFEX`. Self-refresh exit
   (`SREFEX`) uses `tXS` (`RFC1_slr`) to `ACT`, precharge, refresh, power-down,
-  and self-refresh commands, and `tXS_DLL` (`DLLK`) to read and write
-  commands.
+  self-refresh, `MRW`, `MPC`, and Vref commands, and `tXS_DLL` (`DLLK`) to
+  read, write, and `MRR` commands.
 - Row, refresh, and power-down checks use `tRCD`, `tRP`, `tRAS`, `tRC`, `tRTP`,
   `tWR`, `tRFC`, `tRFCsb`, `tREFSBRD`, `tPD`, `tXP`, `tCPDED`, `tACTPDEN`,
   `tPRPDEN`, `tREFPDEN`, `tRDPDEN`, `tWRPDEN`, and `tWRAPDEN`.
+- Mode commands are `MRR`, `MRW`, `MPC`, `VREFCA`, and `VREFCS`. `MRR`, `MRW`,
+  `VREFCA`, and `VREFCS` require all banks idle. MPC opcodes that need idle
+  banks (CS training mode entry/exit, `CATM`, DLL reset, PDA, ECS, Vref/RTT
+  apply, DQS/RTT park, and CS gear-down) also require all banks idle.
+  State-independent MPC opcodes (ZQ calibration start/latch, DQS oscillator,
+  1N/2N, RTT CA/CS/CK configuration, and tDLLK configuration) are allowed
+  while banks are active.
+- `MRR` to `MRR` uses `tMRR`. In the read training pattern (`MRR` address 31)
+  `MRR` to `MRR` uses `tMRR_p`. `MRR` to any other command uses `tMRD`, except
+  `MRW`, `MPC`, Vref, and power-down entry, which use `tRDPDEN`.
+- `MRW` to `MRW` uses `tMRW`; `MRW` to any other command uses `tMRD`. A DFE
+  mode register write (address `0x70` through `0xF8`) to `RD`, `RDA`, `WR`,
+  `MWR`, `WRA`, or `MWRA` uses `tDFE`.
+- `MPC` to any command uses `tMPC_Delay`. `PREPB`, `PRESB`, and `PREAB` to
+  `ZQCST` use 1 tCK. `ZQCST` to `ZQCST` or `ZQCLH` uses `tZQCAL`. `ZQCLH` to
+  any command uses `tZQLAT`.
+- `VREFCA` and `VREFCS` to any command use `tVrefCA_Delay` and
+  `tVrefCS_Delay`. `RD`/`RDA` to `MRR`, `MRW`, idle-only `MPC`, or Vref use
+  `tRTP + tRP`; `WR`/`MWR`/`WRA`/`MWRA` use `tWL + tBURST + tWR + tRP`.
+  Precharge uses `tRP`; refresh uses `tRFC` (`tRFCsb` for same-bank refresh).
+- Other memory checkers reject the DDR5 mode commands and Vref commands.
+  The controller does not issue these commands.
 
 The checker is still not a full JEDEC DDR5 timing model. The patch's DDR5 unit
 tests cover each of the timing groups above.
@@ -228,14 +255,14 @@ tests cover each of the timing groups above.
 - `configs/ddr5-bridge-smoke.json`: minimal DDR5 test config. It reuses
   `fr_fcfs.json`.
 - `configs/ddr5-16Gbx8-4800.json`: DDR5-4800 16Gb x8 memspec for the minimal
-  model, with `CSL` and `DLLK`.
+  model, with `CSL`, `DLLK`, and the mode-register, MPC, and Vref timings.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
   checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests (including a
   two-rank config and address map), enables `DDR5_SIM`, pins DRAMPower to a
   commit with the DDR5 `SREFEX` interface pattern fix, and adds a CMake patch
-  script that adds `CSL` and `DLLK` to the fetched DRAMUtils v1.16.0
-  `MemSpecDDR5` header.
+  script that adds the DDR5 timing fields to the fetched DRAMUtils v1.16.0
+  `MemSpecDDR5` header and splits the timing spec JSON field list.
 
 ## Bridge test
 
