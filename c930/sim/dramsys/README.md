@@ -150,8 +150,26 @@ The model also stops at startup when the controller config uses an unsupported
 refresh policy or enables refresh management with zero RAA values. Self-refresh
 entry and exit (`SREFEN`, `SREFEX`) are reachable with a closed page policy and
 work with power analysis on: the patch pins DRAMPower to a v6.3.1-based commit
-that adds the missing DDR5 `SREFEX` command-bus pattern. It is not a full JEDEC
-DDR5 timing model. The default bridge and SoC smoke tests still use DDR4.
+that adds the missing DDR5 `SREFEX` command-bus pattern. The default bridge and
+SoC smoke tests still use DDR4.
+
+`CheckerDDR5` checks these DDR5 timings inside each rank:
+
+- Reads use `tCCD_L` to the same bank, `tCCD_M` to a different bank in the same
+  bank group, and `tCCD_S` at rank level.
+- Writes use `tCCD_L_WR2` for unmasked writes (`WR`, `WRA`) and `tCCD_L_WR`
+  for masked writes (`MWR`, `MWRA`) inside one bank group, and `tCCD_S_WR` at
+  rank level. The delay depends on the second write command.
+- Write-to-read uses `tWRRD_L` to the same bank, `tWRRD_M` to a different bank
+  in the same bank group, and `tWRRD_S` at rank level.
+- Activates use `tRRD_L` in one bank group, `tRRD_S` at rank level, and
+  `tFAW` across four activates.
+- Row, refresh, and power-down checks use `tRCD`, `tRP`, `tRAS`, `tRC`, `tRTP`,
+  `tWR`, `tRFC`, `tRFCsb`, `tREFSBRD`, `tPD`, `tXP`, `tCPDED`, `tACTPDEN`,
+  `tPRPDEN`, `tREFPDEN`, `tRDPDEN`, `tWRPDEN`, and `tWRAPDEN`.
+
+The checker is still not a full JEDEC DDR5 timing model. The patch's DDR5 unit
+tests cover each of the timing groups above.
 
 ## Files
 
