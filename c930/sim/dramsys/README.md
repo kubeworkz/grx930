@@ -150,20 +150,44 @@ The model also stops at startup when the controller config uses an unsupported
 refresh policy or enables refresh management with zero RAA values. Self-refresh
 entry and exit (`SREFEN`, `SREFEX`) are reachable with a closed page policy and
 work with power analysis on: the patch pins DRAMPower to a v6.3.1-based commit
-that adds the missing DDR5 `SREFEX` command-bus pattern. The default bridge and
-SoC smoke tests still use DDR4.
+that adds the missing DDR5 `SREFEX` command-bus pattern.
 
-`CheckerDDR5` checks these DDR5 timings inside each rank:
+DRAMUtils v1.16.0 has no DDR5 self-refresh timing fields. The patch adds
+`cmake/patches/ApplyDramutilsDdr5Timing.cmake` and runs it from the CMake
+fetch step to add `CSL` and `DLLK` to the fetched DRAMUtils `MemSpecDDR5`
+header. DDR5 memory spec files must set both fields. The provided DDR5 configs
+use `CSL = 24` and `DLLK = 1536`. The default bridge and SoC smoke tests still
+use DDR4.
+
+`CheckerDDR5` checks these DDR5 timings:
 
 - Reads use `tCCD_L` to the same bank, `tCCD_M` to a different bank in the same
   bank group, and `tCCD_S` at rank level.
 - Writes use `tCCD_L_WR2` for unmasked writes (`WR`, `WRA`) and `tCCD_L_WR`
-  for masked writes (`MWR`, `MWRA`) inside one bank group, and `tCCD_S_WR` at
-  rank level. The delay depends on the second write command.
+  for masked writes (`MWR`, `MWRA`) to the same bank, `tCCD_M_WR` to a
+  different bank in the same bank group, and `tCCD_S_WR` at rank level. The
+  delay depends on the second write command.
 - Write-to-read uses `tWRRD_L` to the same bank, `tWRRD_M` to a different bank
-  in the same bank group, and `tWRRD_S` at rank level.
+  in the same bank group, and `tWRRD_S` at rank level. Read-to-write uses
+  `tRDWR` inside one rank.
+- Across ranks, a read or write followed by a read or write on another rank
+  uses `tBURST + tRTRS`. A read followed by a write on another rank uses
+  `tRDWR_R = ((RL + burst + RTRS) - WL) + WPRE`. A write followed by a read on
+  another rank uses `tWRRD_R = ((WL + burst + RTRS) - RL) + RPRE`.
 - Activates use `tRRD_L` in one bank group, `tRRD_S` at rank level, and
   `tFAW` across four activates.
+- Precharges (`PREPB`, `PRESB`, `PREAB`) use `tPPD` to another precharge at
+  rank level.
+- Auto-precharge commands use `tRDAACT` (`tRTP + tRP`) for `RDA` to
+  `REFAB`/`RFMAB`, and `tWRAACT` (`tWL + tBURST + tWR + tRP`) for
+  `WRA`/`MWRA` to `REFAB`/`RFMAB`. A same-bank `RDA` after a write uses
+  `max(tWRRD_L, tWRPRE - tRTP)`. `ACT` constrains `RFMAB` with `tRC`, and all
+  precharge commands constrain `RFMAB` with `tRP`. `REFAB` and `RFMAB`
+  constrain `PRESB` with `tRFC`.
+- Self-refresh entry (`SREFEN`) uses `tCSL` to `SREFEX`. Self-refresh exit
+  (`SREFEX`) uses `tXS` (`RFC1_slr`) to `ACT`, precharge, refresh, power-down,
+  and self-refresh commands, and `tXS_DLL` (`DLLK`) to read and write
+  commands.
 - Row, refresh, and power-down checks use `tRCD`, `tRP`, `tRAS`, `tRC`, `tRTP`,
   `tWR`, `tRFC`, `tRFCsb`, `tREFSBRD`, `tPD`, `tXP`, `tCPDED`, `tACTPDEN`,
   `tPRPDEN`, `tREFPDEN`, `tRDPDEN`, `tWRPDEN`, and `tWRAPDEN`.
@@ -204,12 +228,14 @@ tests cover each of the timing groups above.
 - `configs/ddr5-bridge-smoke.json`: minimal DDR5 test config. It reuses
   `fr_fcfs.json`.
 - `configs/ddr5-16Gbx8-4800.json`: DDR5-4800 16Gb x8 memspec for the minimal
-  model.
+  model, with `CSL` and `DLLK`.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
   checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests (including a
-  two-rank config and address map), enables `DDR5_SIM`, and pins DRAMPower to a
-  commit with the DDR5 `SREFEX` interface pattern fix.
+  two-rank config and address map), enables `DDR5_SIM`, pins DRAMPower to a
+  commit with the DDR5 `SREFEX` interface pattern fix, and adds a CMake patch
+  script that adds `CSL` and `DLLK` to the fetched DRAMUtils v1.16.0
+  `MemSpecDDR5` header.
 
 ## Bridge test
 

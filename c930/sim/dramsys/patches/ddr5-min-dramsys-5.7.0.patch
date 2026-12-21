@@ -1,8 +1,24 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 8fc5662..1061bf8 100644
+index 8fc5662..044b1cc 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -145,9 +145,11 @@ if (DRAMSYS_USE_FETCH_CONTENT_DRAMPOWER)
+@@ -134,9 +134,15 @@ endif()
+ if (DRAMSYS_INSTALL)
+     set(DRAMUTILS_INSTALL ON)
+ endif()
++# DDR5 self-refresh entry and exit need tCSL and tDLLK from the memory spec.
++set(DRAMUTILS_DDR5_TIMING_PATCH
++    "${CMAKE_CURRENT_LIST_DIR}/cmake/patches/ApplyDramutilsDdr5Timing.cmake")
+ FetchContent_Declare(
+     DRAMUtils
+     URL "https://github.com/tukl-msd/DRAMUtils/archive/refs/tags/v1.16.0.tar.gz"
++    PATCH_COMMAND ${CMAKE_COMMAND}
++        -DDRAMUTILS_SOURCE_DIR=<SOURCE_DIR>
++        -P "${DRAMUTILS_DDR5_TIMING_PATCH}"
+     OVERRIDE_FIND_PACKAGE
+ )
+ FetchContent_MakeAvailable(DRAMUtils)
+@@ -145,9 +151,11 @@ if (DRAMSYS_USE_FETCH_CONTENT_DRAMPOWER)
      if (DRAMSYS_INSTALL)
          set(DRAMPOWER_INSTALL ON)
      endif()
@@ -15,6 +31,42 @@ index 8fc5662..1061bf8 100644
          OVERRIDE_FIND_PACKAGE
      )
      FetchContent_MakeAvailable(DRAMPower)
+diff --git a/cmake/patches/ApplyDramutilsDdr5Timing.cmake b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
+new file mode 100644
+index 0000000..39eecfc
+--- /dev/null
++++ b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
+@@ -0,0 +1,30 @@
++# Adds the DDR5 self-refresh timing fields to the fetched DRAMUtils header.
++
++if(NOT DEFINED DRAMUTILS_SOURCE_DIR)
++    message(FATAL_ERROR "DRAMUTILS_SOURCE_DIR is not set")
++endif()
++
++set(header "${DRAMUTILS_SOURCE_DIR}/include/DRAMUtils/memspec/standards/MemSpecDDR5.h")
++file(READ "${header}" content)
++
++string(FIND "${content}" "uint64_t DLLK;" already_patched)
++if(NOT already_patched EQUAL -1)
++    return()
++endif()
++
++string(REPLACE
++    "    uint64_t REFPDEN;\n};"
++    "    uint64_t REFPDEN;\n    uint64_t CSL;\n    uint64_t DLLK;\n};"
++    content "${content}")
++string(REPLACE
++    "                            REFPDEN)"
++    "                            REFPDEN,\n                            CSL,\n                            DLLK)"
++    content "${content}")
++
++string(FIND "${content}" "    uint64_t CSL;\n    uint64_t DLLK;\n};" field_pos)
++string(FIND "${content}" "                            CSL,\n                            DLLK)" macro_pos)
++if(field_pos EQUAL -1 OR macro_pos EQUAL -1)
++    message(FATAL_ERROR "Failed to patch ${header}")
++endif()
++
++file(WRITE "${header}" "${content}")
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 5fad502..7f32b71 100644
 --- a/src/CMakeLists.txt
@@ -91,10 +143,10 @@ index ec77666..34330e6 100644
  
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
 new file mode 100644
-index 0000000..1560775
+index 0000000..b53c7d9
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,187 @@
 +#include "MemSpecDDR5.h"
 +
 +#include <algorithm>
@@ -131,10 +183,14 @@ index 0000000..1560775
 +    tWL(tCK * memSpec.memtimingspec.WL),
 +    tWPRE(tCK * memSpec.memtimingspec.WPRE),
 +    tWR(tCK * memSpec.memtimingspec.WR),
++    tPPD(tCK * memSpec.memtimingspec.PPD),
 +    tRFC((memSpec.memarchitecturespec.RefMode == RefModeTypeDDR5::REF_MODE_2) ?
 +        (tCK * memSpec.memtimingspec.RFC2_slr)
 +             : (tCK * memSpec.memtimingspec.RFC1_slr)),
 +    tRFCsb(tCK * memSpec.memtimingspec.RFCsb_slr),
++    tCSL(tCK * memSpec.memtimingspec.CSL),
++    tXS(tCK * memSpec.memtimingspec.RFC1_slr),
++    tXS_DLL(tCK * memSpec.memtimingspec.DLLK),
 +    tREFI((memSpec.memarchitecturespec.RefMode == RefModeTypeDDR5::REF_MODE_2) ?
 +        (tCK * memSpec.memtimingspec.REFI2)
 +              : (tCK * memSpec.memtimingspec.REFI1)),
@@ -280,10 +336,10 @@ index 0000000..1560775
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
 new file mode 100644
-index 0000000..1f2d3b8
+index 0000000..a58baa5
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,84 @@
 +// Minimal DDR5 memory spec: all-bank and same-bank refresh, refresh management, and power-down.
 +
 +#ifndef MEMSPECDDR5_H
@@ -313,8 +369,12 @@ index 0000000..1f2d3b8
 +    const sc_core::sc_time tWL;
 +    const sc_core::sc_time tWPRE;
 +    const sc_core::sc_time tWR;
++    const sc_core::sc_time tPPD;
 +    const sc_core::sc_time tRFC;
 +    const sc_core::sc_time tRFCsb;
++    const sc_core::sc_time tCSL;
++    const sc_core::sc_time tXS;
++    const sc_core::sc_time tXS_DLL;
 +    const sc_core::sc_time tREFI;
 +    const sc_core::sc_time tREFISB;
 +    const sc_core::sc_time tREFSBRD;
@@ -366,10 +426,10 @@ index 0000000..1f2d3b8
 +#endif // MEMSPECDDR5_H
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.cpp b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
 new file mode 100644
-index 0000000..d2f5d64
+index 0000000..661b23a
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,511 @@
 +#include "CheckerDDR5.h"
 +#include "DRAMSys/common/DebugManager.h"
 +
@@ -458,9 +518,11 @@ index 0000000..d2f5d64
 +              static_cast<double>(memSpec.dataRate)) *
 +             memSpec.tCK;
 +    tRDWR = ((((memSpec.tRL + tBURST) + memSpec.tCK) - memSpec.tWL) + memSpec.tWPRE);
++    tRDWR_R = ((((memSpec.tRL + tBURST) + memSpec.tRTRS) - memSpec.tWL) + memSpec.tWPRE);
 +    tWRRD_S = ((memSpec.tWL + tBURST) + memSpec.tWTR_S);
 +    tWRRD_L = ((memSpec.tWL + tBURST) + memSpec.tWTR_L);
 +    tWRRD_M = ((memSpec.tWL + tBURST) + memSpec.tWTR_M);
++    tWRRD_R = ((((memSpec.tWL + tBURST) + memSpec.tRTRS) - memSpec.tRL) + memSpec.tRPRE);
 +    tRDAACT = (memSpec.tRTP + memSpec.tRP);
 +    tWRPRE = ((memSpec.tWL + tBURST) + memSpec.tWR);
 +    tWRAACT = (tWRPRE + memSpec.tRP);
@@ -588,6 +650,16 @@ index 0000000..d2f5d64
 +            earliest = std::max(earliest, currentTime + delay);
 +        }
 +    };
++    auto constrainOtherRanks = [&](Command next, const sc_time& delay)
++    {
++        for (std::size_t otherRank = 0; otherRank < memSpec.ranksPerChannel; ++otherRank)
++        {
++            if (otherRank == rankRelative)
++                continue;
++            sc_time& earliest = nextCommandByRank[next][Rank(rankOffset + otherRank)];
++            earliest = std::max(earliest, currentTime + delay);
++        }
++    };
 +    auto constrainAllBanks = [&](Command next, const sc_time& delay)
 +    {
 +        for (std::size_t bankID = 0; bankID < memSpec.banksPerRank; ++bankID)
@@ -617,6 +689,8 @@ index 0000000..d2f5d64
 +        constrainRank(Command::PREAB, memSpec.tRTP);
 +        constrainRank(Command::RD, memSpec.tCCD_S);
 +        constrainRank(Command::RDA, memSpec.tCCD_S);
++        constrainOtherRanks(Command::RD, tBURST + memSpec.tRTRS);
++        constrainOtherRanks(Command::RDA, tBURST + memSpec.tRTRS);
 +        constrainRank(Command::PDEA, tRDPDEN);
 +        constrainRank(Command::PDEP, tRDPDEN);
 +        constrainRank(Command::SREFEN, tRDPDEN);
@@ -625,6 +699,7 @@ index 0000000..d2f5d64
 +            constrainBank(next, tRDWR);
 +            constrainBankGroup(next, tRDWR);
 +            constrainRank(next, tRDWR);
++            constrainOtherRanks(next, tRDWR_R);
 +        }
 +        break;
 +
@@ -638,8 +713,11 @@ index 0000000..d2f5d64
 +        constrainSameBankGroup(Command::RFMSB, tRDAACT);
 +        constrainRank(Command::RD, memSpec.tCCD_S);
 +        constrainRank(Command::RDA, memSpec.tCCD_S);
++        constrainOtherRanks(Command::RD, tBURST + memSpec.tRTRS);
++        constrainOtherRanks(Command::RDA, tBURST + memSpec.tRTRS);
 +        constrainRank(Command::PREAB, memSpec.tRTP);
 +        constrainRank(Command::REFAB, tRDAACT);
++        constrainRank(Command::RFMAB, tRDAACT);
 +        constrainRank(Command::PDEA, tRDPDEN);
 +        constrainRank(Command::PDEP, tRDPDEN);
 +        constrainRank(Command::SREFEN, std::max(tRDPDEN, tRDAACT));
@@ -647,6 +725,7 @@ index 0000000..d2f5d64
 +        {
 +            constrainBankGroup(next, tRDWR);
 +            constrainRank(next, tRDWR);
++            constrainOtherRanks(next, tRDWR_R);
 +        }
 +        break;
 +
@@ -660,20 +739,25 @@ index 0000000..d2f5d64
 +        constrainBank(Command::MWRA, memSpec.tCCD_L_WR);
 +        constrainBank(Command::RD, tWRRD_L);
 +        constrainBank(Command::RDA, std::max(tWRRD_L, tWRPRE - memSpec.tRTP));
-+        constrainBankGroup(Command::WR, memSpec.tCCD_L_WR2);
-+        constrainBankGroup(Command::WRA, memSpec.tCCD_L_WR2);
-+        constrainBankGroup(Command::MWR, memSpec.tCCD_L_WR);
-+        constrainBankGroup(Command::MWRA, memSpec.tCCD_L_WR);
++        constrainOtherBanksInBankGroup(Command::WR, memSpec.tCCD_M_WR);
++        constrainOtherBanksInBankGroup(Command::WRA, memSpec.tCCD_M_WR);
++        constrainOtherBanksInBankGroup(Command::MWR, memSpec.tCCD_M_WR);
++        constrainOtherBanksInBankGroup(Command::MWRA, memSpec.tCCD_M_WR);
 +        constrainOtherBanksInBankGroup(Command::RD, tWRRD_M);
 +        constrainOtherBanksInBankGroup(Command::RDA, tWRRD_M);
 +        constrainRank(Command::PREAB, tWRPRE);
 +        constrainRank(Command::RD, tWRRD_S);
 +        constrainRank(Command::RDA, tWRRD_S);
++        constrainOtherRanks(Command::RD, tWRRD_R);
++        constrainOtherRanks(Command::RDA, tWRRD_R);
 +        constrainRank(Command::PDEA, tWRPDEN);
 +        constrainRank(Command::PDEP, tWRPDEN);
 +        constrainRank(Command::SREFEN, tWRPDEN);
 +        for (const Command next : kWriteCommands)
++        {
 +            constrainRank(next, memSpec.tCCD_S_WR);
++            constrainOtherRanks(next, tBURST + memSpec.tRTRS);
++        }
 +        break;
 +    }
 +
@@ -683,23 +767,33 @@ index 0000000..d2f5d64
 +        constrainBank(Command::ACT, tWRAACT);
 +        constrainSameBankGroup(Command::REFSB, tWRAACT);
 +        constrainSameBankGroup(Command::RFMSB, tWRAACT);
-+        constrainBankGroup(Command::WR, memSpec.tCCD_L_WR2);
-+        constrainBankGroup(Command::WRA, memSpec.tCCD_L_WR2);
-+        constrainBankGroup(Command::MWR, memSpec.tCCD_L_WR);
-+        constrainBankGroup(Command::MWRA, memSpec.tCCD_L_WR);
++        constrainBank(Command::WR, memSpec.tCCD_L_WR2);
++        constrainBank(Command::WRA, memSpec.tCCD_L_WR2);
++        constrainBank(Command::MWR, memSpec.tCCD_L_WR);
++        constrainBank(Command::MWRA, memSpec.tCCD_L_WR);
++        constrainOtherBanksInBankGroup(Command::WR, memSpec.tCCD_M_WR);
++        constrainOtherBanksInBankGroup(Command::WRA, memSpec.tCCD_M_WR);
++        constrainOtherBanksInBankGroup(Command::MWR, memSpec.tCCD_M_WR);
++        constrainOtherBanksInBankGroup(Command::MWRA, memSpec.tCCD_M_WR);
 +        constrainBank(Command::RD, tWRRD_L);
-+        constrainBank(Command::RDA, tWRRD_L);
++        constrainBank(Command::RDA, std::max(tWRRD_L, tWRPRE - memSpec.tRTP));
 +        constrainOtherBanksInBankGroup(Command::RD, tWRRD_M);
 +        constrainOtherBanksInBankGroup(Command::RDA, tWRRD_M);
 +        constrainRank(Command::PREAB, tWRPRE);
 +        constrainRank(Command::REFAB, tWRAACT);
++        constrainRank(Command::RFMAB, tWRAACT);
 +        constrainRank(Command::RD, tWRRD_S);
 +        constrainRank(Command::RDA, tWRRD_S);
++        constrainOtherRanks(Command::RD, tWRRD_R);
++        constrainOtherRanks(Command::RDA, tWRRD_R);
 +        constrainRank(Command::PDEA, tWRAPDEN);
 +        constrainRank(Command::PDEP, tWRAPDEN);
 +        constrainRank(Command::SREFEN, std::max(tWRAPDEN, tWRAACT));
 +        for (const Command next : kWriteCommands)
++        {
 +            constrainRank(next, memSpec.tCCD_S_WR);
++            constrainOtherRanks(next, tBURST + memSpec.tRTRS);
++        }
 +        break;
 +    }
 +
@@ -717,6 +811,7 @@ index 0000000..d2f5d64
 +        constrainRank(Command::PREAB, memSpec.tRAS);
 +        constrainRank(Command::ACT, memSpec.tRRD_S);
 +        constrainRank(Command::REFAB, memSpec.tRC);
++        constrainRank(Command::RFMAB, memSpec.tRC);
 +        constrainRank(Command::PDEA, memSpec.tACTPDEN);
 +        constrainRank(Command::PDEP, memSpec.tACTPDEN);
 +        constrainRank(Command::SREFEN, memSpec.tRC);
@@ -738,6 +833,10 @@ index 0000000..d2f5d64
 +        constrainSameBankGroup(Command::REFSB, memSpec.tRP);
 +        constrainSameBankGroup(Command::RFMSB, memSpec.tRP);
 +        constrainRank(Command::REFAB, memSpec.tRP);
++        constrainRank(Command::RFMAB, memSpec.tRP);
++        constrainRank(Command::PREPB, memSpec.tPPD);
++        constrainRank(Command::PRESB, memSpec.tPPD);
++        constrainRank(Command::PREAB, memSpec.tPPD);
 +        constrainRank(Command::PDEA, memSpec.tPRPDEN);
 +        constrainRank(Command::PDEP, memSpec.tPRPDEN);
 +        constrainRank(Command::SREFEN, memSpec.tRP);
@@ -748,6 +847,10 @@ index 0000000..d2f5d64
 +        constrainSameBankGroup(Command::REFSB, memSpec.tRP);
 +        constrainSameBankGroup(Command::RFMSB, memSpec.tRP);
 +        constrainRank(Command::REFAB, memSpec.tRP);
++        constrainRank(Command::RFMAB, memSpec.tRP);
++        constrainRank(Command::PREPB, memSpec.tPPD);
++        constrainRank(Command::PRESB, memSpec.tPPD);
++        constrainRank(Command::PREAB, memSpec.tPPD);
 +        constrainRank(Command::PDEA, memSpec.tPRPDEN);
 +        constrainRank(Command::PDEP, memSpec.tPRPDEN);
 +        constrainRank(Command::SREFEN, memSpec.tRP);
@@ -758,6 +861,10 @@ index 0000000..d2f5d64
 +        constrainAllBanks(Command::REFSB, memSpec.tRP);
 +        constrainAllBanks(Command::RFMSB, memSpec.tRP);
 +        constrainRank(Command::REFAB, memSpec.tRP);
++        constrainRank(Command::RFMAB, memSpec.tRP);
++        constrainRank(Command::PREPB, memSpec.tPPD);
++        constrainRank(Command::PRESB, memSpec.tPPD);
++        constrainRank(Command::PREAB, memSpec.tPPD);
 +        constrainRank(Command::PDEA, memSpec.tPRPDEN);
 +        constrainRank(Command::PDEP, memSpec.tPRPDEN);
 +        constrainRank(Command::SREFEN, memSpec.tRP);
@@ -780,6 +887,7 @@ index 0000000..d2f5d64
 +    case Command::RFMAB:
 +        constrainRank(Command::ACT, memSpec.tRFC);
 +        constrainRank(Command::PREPB, memSpec.tRFC);
++        constrainRank(Command::PRESB, memSpec.tRFC);
 +        constrainRank(Command::PREAB, memSpec.tRFC);
 +        constrainRank(Command::REFSB, memSpec.tRFC);
 +        constrainRank(Command::RFMSB, memSpec.tRFC);
@@ -800,14 +908,27 @@ index 0000000..d2f5d64
 +
 +    case Command::PDXA:
 +    case Command::PDXP:
-+    case Command::SREFEX:
 +        constrainAfterPowerDown(memSpec.tXP);
 +        break;
 +
 +    case Command::SREFEN:
-+        // Self-refresh entry starts an internal refresh. The memory spec has no
-+        // self-refresh exit timing, so use the all-bank refresh time as the minimum stay.
-+        constrainRank(Command::SREFEX, memSpec.tRFC);
++        constrainRank(Command::SREFEX, memSpec.tCSL);
++        break;
++
++    case Command::SREFEX:
++        constrainRank(Command::ACT, memSpec.tXS);
++        constrainRank(Command::PREPB, memSpec.tXS);
++        constrainRank(Command::PRESB, memSpec.tXS);
++        constrainRank(Command::PREAB, memSpec.tXS);
++        constrainRank(Command::REFSB, memSpec.tXS);
++        constrainRank(Command::RFMSB, memSpec.tXS);
++        constrainRank(Command::REFAB, memSpec.tXS);
++        constrainRank(Command::RFMAB, memSpec.tXS);
++        constrainRank(Command::PDEA, memSpec.tXS);
++        constrainRank(Command::PDEP, memSpec.tXS);
++        constrainRank(Command::SREFEN, memSpec.tXS);
++        for (const Command next : kReadWriteCommands)
++            constrainRank(next, memSpec.tXS_DLL);
 +        break;
 +
 +    default:
@@ -822,10 +943,10 @@ index 0000000..d2f5d64
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
 new file mode 100644
-index 0000000..3f6914a
+index 0000000..68d9d7c
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,58 @@
 +// Minimal DDR5 timing checker: all-bank and same-bank refresh, refresh management, power-down.
 +
 +#ifndef CHECKERDDR5_H
@@ -852,9 +973,11 @@ index 0000000..3f6914a
 +
 +    sc_core::sc_time tBURST;
 +    sc_core::sc_time tRDWR;
++    sc_core::sc_time tRDWR_R;
 +    sc_core::sc_time tWRRD_S;
 +    sc_core::sc_time tWRRD_L;
 +    sc_core::sc_time tWRRD_M;
++    sc_core::sc_time tWRRD_R;
 +    sc_core::sc_time tRDAACT;
 +    sc_core::sc_time tWRPRE;
 +    sc_core::sc_time tWRAACT;
@@ -990,10 +1113,10 @@ index df8cecf..9fc8d6d 100644
  gtest_discover_tests(tests_dramsys
 diff --git a/tests/ddr5/config-2rank.json b/tests/ddr5/config-2rank.json
 new file mode 100644
-index 0000000..ad7661c
+index 0000000..cbc71d8
 --- /dev/null
 +++ b/tests/ddr5/config-2rank.json
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,217 @@
 +{
 +    "simulation": {
 +        "addressmapping": {
@@ -1164,7 +1287,9 @@ index 0000000..ad7661c
 +                "XP": 18,
 +                "ACTPDEN": 2,
 +                "PRPDEN": 2,
-+                "REFPDEN": 2
++                "REFPDEN": 2,
++                "CSL": 24,
++                "DLLK": 1536
 +            },
 +            "bankwisespec": {
 +                "factRho": 1.0
@@ -1211,10 +1336,10 @@ index 0000000..ad7661c
 +}
 diff --git a/tests/ddr5/config.json b/tests/ddr5/config.json
 new file mode 100644
-index 0000000..d398fd8
+index 0000000..6f3d12e
 --- /dev/null
 +++ b/tests/ddr5/config.json
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,214 @@
 +{
 +    "simulation": {
 +        "addressmapping": {
@@ -1382,7 +1507,9 @@ index 0000000..d398fd8
 +                "XP": 18,
 +                "ACTPDEN": 2,
 +                "PRPDEN": 2,
-+                "REFPDEN": 2
++                "REFPDEN": 2,
++                "CSL": 24,
++                "DLLK": 1536
 +            },
 +            "bankwisespec": {
 +                "factRho": 1.0
@@ -1429,10 +1556,10 @@ index 0000000..d398fd8
 +}
 diff --git a/tests/ddr5/ddr5-16Gbx8-4800-2rank.json b/tests/ddr5/ddr5-16Gbx8-4800-2rank.json
 new file mode 100644
-index 0000000..f399001
+index 0000000..d4b0957
 --- /dev/null
 +++ b/tests/ddr5/ddr5-16Gbx8-4800-2rank.json
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,140 @@
 +{
 +    "memspec": {
 +        "memoryId": "DDR5_16Gb_x8_4800B",
@@ -1539,7 +1666,9 @@ index 0000000..f399001
 +            "XP": 18,
 +            "ACTPDEN": 2,
 +            "PRPDEN": 2,
-+            "REFPDEN": 2
++            "REFPDEN": 2,
++            "CSL": 24,
++            "DLLK": 1536
 +        },
 +        "bankwisespec": {
 +            "factRho": 1.0
@@ -1573,10 +1702,10 @@ index 0000000..f399001
 +}
 diff --git a/tests/ddr5/ddr5-16Gbx8-4800.json b/tests/ddr5/ddr5-16Gbx8-4800.json
 new file mode 100644
-index 0000000..b477d81
+index 0000000..0a70ad9
 --- /dev/null
 +++ b/tests/ddr5/ddr5-16Gbx8-4800.json
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,140 @@
 +{
 +    "memspec": {
 +        "memoryId": "DDR5_16Gb_x8_4800B",
@@ -1683,7 +1812,9 @@ index 0000000..b477d81
 +            "XP": 18,
 +            "ACTPDEN": 2,
 +            "PRPDEN": 2,
-+            "REFPDEN": 2
++            "REFPDEN": 2,
++            "CSL": 24,
++            "DLLK": 1536
 +        },
 +        "bankwisespec": {
 +            "factRho": 1.0
@@ -1717,10 +1848,10 @@ index 0000000..b477d81
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..f77078d
+index 0000000..dee7943
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,1006 @@
+@@ -0,0 +1,1253 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -1960,6 +2091,10 @@ index 0000000..f77078d
 +    EXPECT_EQ(memSpec.tRC, memSpec.tCK * 116.0);
 +    EXPECT_EQ(memSpec.tRFC, memSpec.tCK * 708.0);
 +    EXPECT_EQ(memSpec.tRFCsb, memSpec.tCK * 312.0);
++    EXPECT_EQ(memSpec.tPPD, memSpec.tCK * 2.0);
++    EXPECT_EQ(memSpec.tCSL, memSpec.tCK * 24.0);
++    EXPECT_EQ(memSpec.tXS, memSpec.tCK * 708.0);
++    EXPECT_EQ(memSpec.tXS_DLL, memSpec.tCK * 1536.0);
 +    EXPECT_EQ(memSpec.tREFI, memSpec.tCK * 9360.0);
 +    EXPECT_EQ(memSpec.tREFISB, memSpec.tCK * 2340.0);
 +    EXPECT_EQ(memSpec.tREFSBRD, memSpec.tCK * 72.0);
@@ -2031,6 +2166,7 @@ index 0000000..f77078d
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, payload, 0), memSpec.tRCD);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT, payload, 0), memSpec.tRC);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::REFAB, payload, 0), memSpec.tRC);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0), memSpec.tRC);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PDEA, payload, 0), memSpec.tACTPDEN);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PDEP, payload, 0), memSpec.tACTPDEN);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::SREFEN, payload, 0), memSpec.tRC);
@@ -2291,15 +2427,42 @@ index 0000000..f77078d
 +        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
 +        checker.insert(DRAMSys::Command::SREFEN, payload, 0);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::SREFEX, payload, 0),
-+                  memSpec.tRFC);
++                  memSpec.tCSL);
 +    }
-+    {
-+        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
-+        checker.insert(DRAMSys::Command::SREFEX, payload, 0);
-+        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::REFAB, payload, 0),
-+                  memSpec.tXP);
-+        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT, payload, 0), memSpec.tXP);
-+    }
++}
++
++TEST(DDR5Checker, SelfRefreshExitConstraints)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    checker.insert(DRAMSys::Command::SREFEX, payload, 0);
++    for (const auto next : {DRAMSys::Command::ACT,
++                            DRAMSys::Command::PREPB,
++                            DRAMSys::Command::PRESB,
++                            DRAMSys::Command::PREAB,
++                            DRAMSys::Command::REFSB,
++                            DRAMSys::Command::RFMSB,
++                            DRAMSys::Command::REFAB,
++                            DRAMSys::Command::RFMAB,
++                            DRAMSys::Command::PDEA,
++                            DRAMSys::Command::PDEP,
++                            DRAMSys::Command::SREFEN})
++        EXPECT_EQ(checker.timeToSatisfyConstraints(next, payload, 0), memSpec.tXS);
++    for (const auto next : {DRAMSys::Command::RD,
++                            DRAMSys::Command::RDA,
++                            DRAMSys::Command::WR,
++                            DRAMSys::Command::MWR,
++                            DRAMSys::Command::WRA,
++                            DRAMSys::Command::MWRA})
++        EXPECT_EQ(checker.timeToSatisfyConstraints(next, payload, 0), memSpec.tXS_DLL);
 +}
 +
 +TEST(DDR5Checker, MultiRankConstraintsStayInTheirRank)
@@ -2419,13 +2582,13 @@ index 0000000..f77078d
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank0, 0),
 +                  memSpec.tCCD_L_WR2);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank1, 0),
-+                  memSpec.tCCD_L_WR2);
++                  memSpec.tCCD_M_WR);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank4, 0),
 +                  memSpec.tCCD_S_WR);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank0, 0),
 +                  memSpec.tCCD_L_WR);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank1, 0),
-+                  memSpec.tCCD_L_WR);
++                  memSpec.tCCD_M_WR);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank4, 0),
 +                  memSpec.tCCD_S_WR);
 +    }
@@ -2433,12 +2596,56 @@ index 0000000..f77078d
 +    {
 +        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
 +        checker.insert(command, bank0, 0);
-+        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank1, 0),
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank0, 0),
 +                  memSpec.tCCD_L_WR2);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank1, 0),
++                  memSpec.tCCD_M_WR);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank4, 0),
 +                  memSpec.tCCD_S_WR);
-+        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank1, 0),
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank0, 0),
 +                  memSpec.tCCD_L_WR);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank1, 0),
++                  memSpec.tCCD_M_WR);
++    }
++}
++
++TEST(DDR5Checker, WriteColumnMiddleBankGroupDelay)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& original =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto tuned = original;
++    tuned.memtimingspec.CCD_M_WR_slr = 30;
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    EXPECT_NE(memSpec.tCCD_M_WR, memSpec.tCCD_L_WR2);
++    EXPECT_NE(memSpec.tCCD_M_WR, memSpec.tCCD_L_WR);
++
++    tlm::tlm_generic_payload bank0;
++    setPayloadRankBank(bank0, 0, 0);
++    tlm::tlm_generic_payload bank1;
++    setPayloadRankBank(bank1, 0, 1);
++    tlm::tlm_generic_payload bank4;
++    setPayloadRankBank(bank4, 0, 4);
++
++    for (const auto command : {DRAMSys::Command::WR,
++                               DRAMSys::Command::MWR,
++                               DRAMSys::Command::WRA,
++                               DRAMSys::Command::MWRA})
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(command, bank0, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank0, 0),
++                  memSpec.tCCD_L_WR2);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank1, 0),
++                  memSpec.tCCD_M_WR);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank1, 0),
++                  memSpec.tCCD_M_WR);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank0, 0),
++                  memSpec.tCCD_L_WR);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank4, 0),
++                  memSpec.tCCD_S_WR);
 +    }
 +}
 +
@@ -2523,6 +2730,177 @@ index 0000000..f77078d
 +                  tWRRD_S);
 +        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RDA, bank1, 0),
 +                  tWRRD_M);
++    }
++}
++
++TEST(DDR5Checker, MultiRankDataBusConstraints)
++{
++    auto variant = parseDDR5MemSpec(kTwoRankMemSpecPath);
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    const sc_time tBurst = memSpec.tCK * 8.0;
++    const sc_time tRDWR =
++        (((memSpec.tRL + tBurst) + memSpec.tCK) - memSpec.tWL) + memSpec.tWPRE;
++    const sc_time tRDWR_R =
++        (((memSpec.tRL + tBurst) + memSpec.tRTRS) - memSpec.tWL) + memSpec.tWPRE;
++    const sc_time tWRRD_R =
++        (((memSpec.tWL + tBurst) + memSpec.tRTRS) - memSpec.tRL) + memSpec.tRPRE;
++    const sc_time tWRRD_S = (memSpec.tWL + tBurst) + memSpec.tWTR_S;
++    EXPECT_NE(tRDWR_R, tRDWR);
++    EXPECT_NE(tBurst + memSpec.tRTRS, memSpec.tCCD_S);
++    EXPECT_NE(tWRRD_R, tWRRD_S);
++
++    tlm::tlm_generic_payload rank0Bank0;
++    setPayloadRankBank(rank0Bank0, 0, 0);
++    tlm::tlm_generic_payload rank0Bank4;
++    setPayloadRankBank(rank0Bank4, 0, 4);
++    tlm::tlm_generic_payload rank1Bank0;
++    setPayloadRankBank(rank1Bank0, 1, 0);
++    tlm::tlm_generic_payload rank1Bank4;
++    setPayloadRankBank(rank1Bank4, 1, 4);
++
++    for (const auto command : {DRAMSys::Command::RD, DRAMSys::Command::RDA})
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(command, rank0Bank0, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, rank0Bank0, 0),
++                  memSpec.tCCD_L);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, rank0Bank4, 0),
++                  memSpec.tCCD_S);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, rank1Bank0, 0),
++                  tBurst + memSpec.tRTRS);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RDA, rank1Bank4, 0),
++                  tBurst + memSpec.tRTRS);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, rank0Bank0, 0),
++                  tRDWR);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, rank1Bank0, 0),
++                  tRDWR_R);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWRA, rank1Bank4, 0),
++                  tRDWR_R);
++    }
++    for (const auto command : {DRAMSys::Command::WR,
++                               DRAMSys::Command::MWR,
++                               DRAMSys::Command::WRA,
++                               DRAMSys::Command::MWRA})
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(command, rank0Bank0, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, rank0Bank4, 0),
++                  memSpec.tCCD_S_WR);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, rank1Bank0, 0),
++                  tBurst + memSpec.tRTRS);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWRA, rank1Bank4, 0),
++                  tBurst + memSpec.tRTRS);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, rank0Bank4, 0),
++                  tWRRD_S);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, rank1Bank0, 0),
++                  tWRRD_R);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RDA, rank1Bank4, 0),
++                  tWRRD_R);
++    }
++}
++
++TEST(DDR5Checker, RdaAndWraAuditConstraints)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    const sc_time tBurst = memSpec.tCK * 8.0;
++    const sc_time tWRPRE = (memSpec.tWL + tBurst) + memSpec.tWR;
++    const sc_time tWRRD_L = (memSpec.tWL + tBurst) + memSpec.tWTR_L;
++    const sc_time tRDAACT = memSpec.tRTP + memSpec.tRP;
++    const sc_time tWRAACT = tWRPRE + memSpec.tRP;
++    EXPECT_GT(tWRPRE - memSpec.tRTP, tWRRD_L);
++
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++
++    for (const auto command : {DRAMSys::Command::WR,
++                               DRAMSys::Command::MWR,
++                               DRAMSys::Command::WRA,
++                               DRAMSys::Command::MWRA})
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(command, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RDA, payload, 0),
++                  std::max(tWRRD_L, tWRPRE - memSpec.tRTP));
++    }
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(DRAMSys::Command::RDA, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::REFAB, payload, 0),
++                  tRDAACT);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0),
++                  tRDAACT);
++    }
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(DRAMSys::Command::WRA, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::REFAB, payload, 0),
++                  tWRAACT);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0),
++                  tWRAACT);
++    }
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(DRAMSys::Command::ACT, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0),
++                  memSpec.tRC);
++    }
++    for (const auto command : {DRAMSys::Command::PREPB,
++                               DRAMSys::Command::PRESB,
++                               DRAMSys::Command::PREAB})
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(command, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0),
++                  memSpec.tRP);
++    }
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(DRAMSys::Command::REFAB, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PRESB, payload, 0),
++                  memSpec.tRFC);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0),
++                  memSpec.tRFC);
++    }
++}
++
++TEST(DDR5Checker, PrechargeToPrechargeConstraints)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& original =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto tuned = original;
++    tuned.memtimingspec.PPD = 7;
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    EXPECT_GT(memSpec.tPPD, memSpec.getCommandLength(DRAMSys::Command::PREPB));
++
++    tlm::tlm_generic_payload bank0;
++    setPayloadRankBank(bank0, 0, 0);
++    tlm::tlm_generic_payload otherBankGroup;
++    setPayloadRankBank(otherBankGroup, 0, 4);
++
++    for (const auto command : {DRAMSys::Command::PREPB,
++                               DRAMSys::Command::PRESB,
++                               DRAMSys::Command::PREAB})
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(command, bank0, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PREPB, otherBankGroup, 0),
++                  memSpec.tPPD);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PRESB, otherBankGroup, 0),
++                  memSpec.tPPD);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::PREAB, otherBankGroup, 0),
++                  memSpec.tPPD);
 +    }
 +}
 +
