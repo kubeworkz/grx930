@@ -1,6 +1,7 @@
 #!/bin/bash
 # Check that CheckerDDR5 stops the run with an error when it receives a command
-# that the minimal DDR5 model does not support.
+# that the minimal DDR5 model does not support. Both guard paths are checked:
+# insert (REFPB) and timeToSatisfyConstraints (RFMAB).
 # Run from WSL. Requires DRAMSYS_ROOT to point at a built DRAMSys 5.7.0 tree
 # (default: $HOME/DRAMSys).
 set -e
@@ -34,23 +35,31 @@ g++ -std=c++17 -O2 -DUSE_DRAMPOWER \
   -ldramsys -lsystemc -lDRAMPower -lsqlite3 \
   -o "$BUILD_DIR/tb_checker_ddr5_unsupported"
 
-set +e
-output="$(cd "$BUILD_DIR" && ./tb_checker_ddr5_unsupported "$CONFIG" 2>&1)"
-rc=$?
-set -e
+run_case() {
+  local path="$1"
+  local command="$2"
 
-if [ "$rc" -eq 0 ]; then
-  echo "[checker-test] FAIL: run exited with status 0" >&2
-  exit 1
-fi
-if ! printf '%s\n' "$output" | grep -Fq "Command not supported by the minimal DDR5 model: REFPB"; then
-  echo "[checker-test] FAIL: missing unsupported command error" >&2
-  printf '%s\n' "$output" | tail -20 >&2
-  exit 1
-fi
-if printf '%s\n' "$output" | grep -Fq "[checker-test] FAIL"; then
-  echo "[checker-test] FAIL: unsupported command was accepted" >&2
-  exit 1
-fi
+  set +e
+  output="$(cd "$BUILD_DIR" && ./tb_checker_ddr5_unsupported "$CONFIG" "$path" 2>&1)"
+  rc=$?
+  set -e
 
-echo "[checker-test] PASS (exit $rc)"
+  if [ "$rc" -eq 0 ]; then
+    echo "[checker-test] FAIL ($path): run exited with status 0" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$output" | grep -Fq "Command not supported by the minimal DDR5 model: $command"; then
+    echo "[checker-test] FAIL ($path): missing unsupported command error for $command" >&2
+    printf '%s\n' "$output" | tail -20 >&2
+    exit 1
+  fi
+  if printf '%s\n' "$output" | grep -Fq "[checker-test] FAIL"; then
+    echo "[checker-test] FAIL ($path): unsupported command was accepted" >&2
+    exit 1
+  fi
+
+  echo "[checker-test] PASS ($path, exit $rc)"
+}
+
+run_case insert REFPB
+run_case check RFMAB

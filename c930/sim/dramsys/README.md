@@ -154,8 +154,9 @@ default bridge and SoC smoke tests still use DDR4.
 
 - `axi_tlm_bridge.h`, `axi_tlm_bridge.cpp`: the bridge.
 - `tb_axi_tlm_bridge.cpp`: bridge-level SystemC test.
-- `tb_checker_ddr5_unsupported.cpp`: sends an unsupported command to
-  `CheckerDDR5` and checks that the run stops with an error.
+- `tb_checker_ddr5_unsupported.cpp`: sends an unsupported command through
+  `CheckerDDR5::insert` or `CheckerDDR5::timeToSatisfyConstraints` and checks
+  that the run stops with an error.
 - `tb_soc_dramsys.cpp`: SoC-level SystemC/Verilator/DRAMSys smoke harness.
 - `firmware/soc_ddr_smoke.S`, `firmware/soc_ddr_smoke.hex`: CPU smoke test
   firmware source and byte-addressed Verilog hex image.
@@ -286,9 +287,10 @@ DRAMSYS_ROOT="$HOME/DRAMSys" bash run_checker_ddr5_unsupported_test.sh
 ```
 
 The test builds a small harness that creates `CheckerDDR5` from
-`configs/ddr5-bridge-smoke.json` and sends `REFPB`. The run must exit non-zero
-with the unsupported command error. The script prints `[checker-test] PASS`
-and exits 0 on success.
+`configs/ddr5-bridge-smoke.json` and runs two cases. The first sends `REFPB`
+through `insert`. The second sends `RFMAB` through `timeToSatisfyConstraints`.
+Each run must exit non-zero with the unsupported command error. The script
+prints `[checker-test] PASS` and exits 0 on success.
 
 Run the SoC smoke test (CPU mode is the default; NPU mode uses `MODE=npu`,
 video and keyboard smoke mode uses `MODE=video`, and free-running video mode
