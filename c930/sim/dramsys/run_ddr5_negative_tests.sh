@@ -1,6 +1,6 @@
 #!/bin/bash
 # Check that the minimal DDR5 model stops with an error for unsupported
-# controller options: same-bank refresh, refresh management, and power-down.
+# controller options: per-bank refresh and refresh management with zero RAA values.
 # Run from WSL. Requires DRAMSYS_ROOT to point at a built DRAMSys 5.7.0 tree
 # (default: $HOME/DRAMSys).
 set -e
@@ -73,20 +73,19 @@ run_case() {
 
 failed=0
 
-sed 's/"RefreshPolicy": "AllBank"/"RefreshPolicy": "SameBank"/' \
-  "$CONFIGS/fr_fcfs.json" > "$TMP_DIR/neg-samebank.json"
-run_case samebank neg-samebank.json \
-  "The minimal DDR5 model supports only all-bank refresh." || failed=1
+sed 's/"RefreshPolicy": "AllBank"/"RefreshPolicy": "PerBank"/' \
+  "$CONFIGS/fr_fcfs.json" > "$TMP_DIR/neg-perbank.json"
+run_case perbank neg-perbank.json \
+  "The minimal DDR5 model supports only all-bank, same-bank, and no refresh." || failed=1
 
+sed -i -e 's/"RAAIMT": 40/"RAAIMT": 0/' \
+  -e 's/"RAAMMT": 120/"RAAMMT": 0/' \
+  -e 's/"RAADEC": 40/"RAADEC": 0/' \
+  "$TMP_DIR/ddr5-16Gbx8-4800.json"
 sed 's/"RefreshManagement": false/"RefreshManagement": true/' \
-  "$CONFIGS/fr_fcfs.json" > "$TMP_DIR/neg-refresh-management.json"
-run_case refresh_management neg-refresh-management.json \
-  "The minimal DDR5 model does not support refresh management." || failed=1
-
-sed 's/"PowerDownPolicy": "NoPowerDown"/"PowerDownPolicy": "Staggered"/' \
-  "$CONFIGS/fr_fcfs.json" > "$TMP_DIR/neg-power-down.json"
-run_case power_down neg-power-down.json \
-  "The minimal DDR5 model does not support power-down." || failed=1
+  "$CONFIGS/fr_fcfs.json" > "$TMP_DIR/neg-zero-raa.json"
+run_case zero_raa neg-zero-raa.json \
+  "Refresh management requires nonzero RAAIMT, RAAMMT, and RAADEC." || failed=1
 
 if [ "$failed" -ne 0 ]; then
   echo "[neg] FAIL" >&2

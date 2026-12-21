@@ -143,12 +143,13 @@ modules against the public DDR4 DRAMSys config:
 
 The public DRAMSys repository has no DDR5 model. The local minimal DDR5 model
 adds `MemSpecDDR5` and `CheckerDDR5` to the DRAMSys 5.7.0 checkout. It covers
-one rank per channel, all-bank refresh, and no power-down. It does not model
-same-bank refresh, refresh management, power-down, multiple ranks, or power
-analysis. Unsupported commands stop the simulation. The model also stops at
-startup when the controller config uses same-bank refresh, refresh
-management, or power-down. It is not a full JEDEC DDR5 timing model. The
-default bridge and SoC smoke tests still use DDR4.
+one rank per channel, all-bank and same-bank refresh, refresh management,
+power-down, and power analysis. It does not model multiple ranks or per-bank,
+per-2-bank, and dual-bank refresh. Unsupported commands stop the simulation.
+The model also stops at startup when the controller config uses an unsupported
+refresh policy or enables refresh management with zero RAA values. It is not
+a full JEDEC DDR5 timing model. The default bridge and SoC smoke tests still
+use DDR4.
 
 ## Files
 
@@ -171,8 +172,8 @@ default bridge and SoC smoke tests still use DDR4.
 - `firmware/bin2hex.py`: converts a raw firmware binary to the byte-addressed
   hex format used by the smoke harness.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
-- `run_ddr5_negative_tests.sh`: checks that DDR5 configs with same-bank
-  refresh, refresh management, or power-down stop with an error.
+- `run_ddr5_negative_tests.sh`: checks that DDR5 configs with an unsupported
+  refresh policy or refresh management with zero RAA values stop with an error.
 - `run_checker_ddr5_unsupported_test.sh`: builds and runs the runtime
   unsupported-command check for `CheckerDDR5` in WSL.
 - `run_soc_smoke.sh`: builds and runs the SoC-level smoke test in WSL.
@@ -274,9 +275,9 @@ DRAMSYS_ROOT="$HOME/DRAMSys" bash run_ddr5_negative_tests.sh
 ```
 
 The script creates temporary configs from `configs/ddr5-bridge-smoke.json`
-with same-bank refresh, refresh management, or power-down. Each run must exit
-non-zero with the expected error message. The script prints `[neg] PASS` and
-exits 0 when all three cases pass.
+with per-bank refresh or with refresh management and zero RAA values. Each run
+must exit non-zero with the expected error message. The script prints
+`[neg] PASS` and exits 0 when both cases pass.
 
 Check that `CheckerDDR5` stops the run when it receives an unsupported
 command:
@@ -288,7 +289,7 @@ DRAMSYS_ROOT="$HOME/DRAMSys" bash run_checker_ddr5_unsupported_test.sh
 
 The test builds a small harness that creates `CheckerDDR5` from
 `configs/ddr5-bridge-smoke.json` and runs two cases. The first sends `REFPB`
-through `insert`. The second sends `RFMAB` through `timeToSatisfyConstraints`.
+through `insert`. The second sends `REFDB` through `timeToSatisfyConstraints`.
 Each run must exit non-zero with the unsupported command error. The script
 prints `[checker-test] PASS` and exits 0 on success.
 

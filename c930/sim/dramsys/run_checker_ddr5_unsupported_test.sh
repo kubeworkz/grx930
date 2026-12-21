@@ -1,7 +1,7 @@
 #!/bin/bash
 # Check that CheckerDDR5 stops the run with an error when it receives a command
 # that the minimal DDR5 model does not support. Both guard paths are checked:
-# insert (REFPB) and timeToSatisfyConstraints (RFMAB).
+# insert (REFPB) and timeToSatisfyConstraints (REFDB).
 # Run from WSL. Requires DRAMSYS_ROOT to point at a built DRAMSys 5.7.0 tree
 # (default: $HOME/DRAMSys).
 set -e
@@ -62,4 +62,4 @@ run_case() {
 }
 
 run_case insert REFPB
-run_case check RFMAB
+run_case check REFDB

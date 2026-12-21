@@ -39,8 +39,8 @@ int sc_main(int argc, char** argv)
     }
     else if (path == "check")
     {
-        std::cout << "[checker-test] sending RFMAB to CheckerDDR5::timeToSatisfyConstraints\n";
-        (void)checker.timeToSatisfyConstraints(DRAMSys::Command::RFMAB, payload, 0);
+        std::cout << "[checker-test] sending REFDB to CheckerDDR5::timeToSatisfyConstraints\n";
+        (void)checker.timeToSatisfyConstraints(DRAMSys::Command::REFDB, payload, 0);
     }
     else
     {
