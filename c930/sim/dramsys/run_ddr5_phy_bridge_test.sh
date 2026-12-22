@@ -5,8 +5,9 @@
 set -e
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+C930_DIR="$(cd "$HERE/../.." && pwd)"
 DRAMSYS_ROOT="${DRAMSYS_ROOT:-$HOME/DRAMSys}"
-BUILD_DIR="${BUILD_DIR:-$HERE/build}"
+BUILD_DIR="${BUILD_DIR:-$C930_DIR/build/dramsys_phy_bridge}"
 CONFIG="$HERE/configs/ddr5-bridge-smoke-phy.json"
 
 if [ ! -f "$DRAMSYS_ROOT/build/lib/libdramsys.so" ]; then

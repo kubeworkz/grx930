@@ -457,8 +457,9 @@ From `c930`, run the same check with Make:
 make dramsys_phy_bridge
 ```
 
-The target runs in WSL when Make runs on Windows. Set `DRAMSYS_ROOT` or
-`BUILD_DIR` to override the defaults.
+The target runs in WSL when Make runs on Windows. It builds under the ignored
+c930/build tree by default, at c930/build/dramsys_phy_bridge. Set
+`DRAMSYS_ROOT` or `BUILD_DIR` to override the defaults.
 
 Run the bridge test:
 
@@ -467,8 +468,9 @@ cd /path/to/grx930/c930/sim/dramsys
 DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh
 ```
 
-The script prints `[tb] PASS` and exits 0 when all checks pass. Use
-`BUILD_DIR=/tmp/grx930-bridge-build` to keep the binary out of the worktree.
+The script prints `[tb] PASS` and exits 0 when all checks pass. The default
+build directory is under the ignored c930/build tree. Use
+`BUILD_DIR=/tmp/grx930-bridge-build` to build elsewhere.
 
 Check that DDR5 configs with unsupported controller options stop with an
 error:
