@@ -152,12 +152,13 @@ entry and exit (`SREFEN`, `SREFEX`) are reachable with a closed page policy and
 work with power analysis on: the patch pins DRAMPower to a v6.3.1-based commit
 that adds the missing DDR5 `SREFEX` command-bus pattern.
 
-DRAMUtils v1.16.0 has no DDR5 self-refresh, mode-register, RCD, DIMM, or
-on-die ECC timing fields. The patch adds
+DRAMUtils v1.16.0 has no DDR5 self-refresh, mode-register, RCD, DIMM,
+on-die ECC, or PHY timing fields. The patch adds
 `cmake/patches/ApplyDramutilsDdr5Timing.cmake` and runs it from the CMake
 fetch step. It adds `CSL`, `DLLK`, `MRR`, `MRR_p`, `MRW`, `MRD`, `DFE`,
 `MPC_Delay`, `MPC_CS`, `VrefCA_Delay`, `VrefCS_Delay`, `ZQCAL`, `ZQLAT`,
-`RCD_LatencyAdder`, `DB_ReadLatency`, `DB_WriteLatency`, `ECSc`, and `ECSint`
+`RCD_LatencyAdder`, `DB_ReadLatency`, `DB_WriteLatency`, `ECSc`, `ECSint`,
+`PHY_CA_Latency`, `PHY_Read_Latency`, and `PHY_Write_Latency`
 to the fetched DRAMUtils `MemSpecDDR5` timing spec, and `dimmType`,
 `nbrOfDIMMsPerChannel`, `RCD_CAMode`, `maxWriteDiesPerChannel`,
 `maxRefreshDiesPerChannel`, `maxWriteDiesPerDIMM`, and
@@ -167,7 +168,8 @@ memory spec files must set all of these fields. The provided DDR5 config uses
 `CSL = 24`, `DLLK = 1536`, `MRR = 34`, `MRR_p = 8`, `MRW = 12`, `MRD = 34`,
 `DFE = 192`, `MPC_Delay = 34`, `MPC_CS = 4`, `VrefCA_Delay = 34`,
 `VrefCS_Delay = 34`, `ZQCAL = 2400`, `ZQLAT = 72`, `RCD_LatencyAdder = [0]`,
-`DB_ReadLatency = 0`, `DB_WriteLatency = 0`, `ECSc = 264`,
+`DB_ReadLatency = 0`, `DB_WriteLatency = 0`, `PHY_CA_Latency = 0`,
+`PHY_Read_Latency = 0`, `PHY_Write_Latency = 0`, `ECSc = 264`,
 `ECSint = 1545600`, `dimmType = "UDIMM"`, `nbrOfDIMMsPerChannel = 1`,
 `RCD_CAMode = "DDR"`, and zero module die limits (automatic defaults).
 `ECSc` is the ECS operation time in nCK and `ECSint` is the maximum periodic
@@ -264,11 +266,37 @@ bridge and SoC smoke tests still use DDR4.
     be at least the matching per-channel limit. The checker delays the next
     command until its activity fits both limits; per-DIMM limits aggregate both
     subchannels.
+- Command-level DDR5 PHY timing:
+  - `PHY_CA_Latency`, `PHY_Read_Latency`, and `PHY_Write_Latency` are fixed
+    delays in nCK. They default to 0. `McConfig` `PhyDelayFw` and `PhyDelayBw`
+    must stay 0 for DDR5; a nonzero value stops at startup.
+  - The checker treats command timestamps as host time and reaches the DRAM at
+    host time plus `PHY_CA_Latency` and the target DIMM RCD latency. Command
+    spacing stays unchanged because the PHY command delay is common to the
+    channel. ECS deadlines and module die limits use the same DRAM time.
+  - `MemSpecDDR5::getHostDataStrobeInterval` returns the host-visible read and
+    write burst window. It includes PHY delays, RCD latency, data buffer
+    latency, `tRDDQS`, and read/write DQS preamble and postamble (`tRPRE`,
+    `tRPST`, `tWPRE`, `tWPST`). `getIntervalOnDataStrobe` keeps the DRAM-side
+    data interval.
+  - The controller uses the host intervals and the per-DIMM RCD latency for
+    command transport and response timing. Read completion includes
+    `PHY_Read_Latency`; write completion also includes `PHY_Write_Latency`
+    after the host write window so the data reaches the DRAM first. The `Phy`
+    TLM module stays a transport and channel mapper.
+  - The checker records host-side read and write windows and delays a command
+    when opposite-direction windows would overlap, even when the DRAM-side
+    checks pass. This check runs when `PHY_Read_Latency` or `PHY_Write_Latency`
+    is nonzero; zero PHY data latency keeps the existing timing constraints.
+    A `PHY_Write_Latency` that would make write data leave before the write
+    command stops with an error.
 
-Electrical PHY timing, on-die ECC error reporting and transparency registers,
-RCD parity/error handling, fine output delay, and training are out of scope.
-The checker is still not a full JEDEC DDR5 timing model. The patch's DDR5
-unit tests cover each of the timing groups above.
+Electrical signal integrity (voltage, current, drive strength, termination,
+crosstalk, jitter, eye margin, and analog training), on-die ECC error
+reporting and transparency registers, RCD parity/error handling, and fine
+output delay are out of scope. The checker is still not a full JEDEC DDR5
+timing model. The patch's DDR5 unit tests cover each of the timing groups
+above.
 
 ## Files
 
@@ -302,18 +330,20 @@ unit tests cover each of the timing groups above.
   `configs/fr_fcfs.json`: unmodified public DRAMSys v5.7.0 DDR4 config files.
 - `configs/ddr5-bridge-smoke.json`: minimal DDR5 test config. It reuses
   `fr_fcfs.json`.
-- `configs/ddr5-16Gbx8-4800.json`: DDR5-4800 16Gb x8 memspec for the minimal
+-   `configs/ddr5-16Gbx8-4800.json`: DDR5-4800 16Gb x8 memspec for the minimal
   model, with `CSL`, `DLLK`, mode-register, MPC, and Vref timings, on-die ECC
-  timings (`ECSc`, `ECSint`), and the RCD/DIMM fields (`UDIMM`, one DIMM per
-  channel, zero RCD and DB latency, automatic module die limits).
+  timings (`ECSc`, `ECSint`), PHY timing fields (`PHY_CA_Latency`,
+  `PHY_Read_Latency`, `PHY_Write_Latency` all zero), and the RCD/DIMM fields
+  (`UDIMM`, one DIMM per channel, zero RCD and DB latency, automatic module die
+  limits).
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
   checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests (including a
   two-rank config and address map),   enables `DDR5_SIM`, pins DRAMPower to a
   commit with the DDR5 `SREFEX` interface pattern fix, and adds a CMake patch
-  script that adds the DDR5 timing fields, including on-die ECC timings, to
-  the fetched DRAMUtils v1.16.0 `MemSpecDDR5` header and splits the timing
-  spec JSON field list.
+  script that adds the DDR5 timing fields, including on-die ECC and PHY timing
+  fields, to the fetched DRAMUtils v1.16.0 `MemSpecDDR5` header and splits the
+  timing spec JSON field list.
 
 ## Bridge test
 
