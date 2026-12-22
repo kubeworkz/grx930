@@ -14,6 +14,8 @@
 #   make synth-fit   ECP5 synthesis + P&R Fmax (cache-shrunk fit test)
 #   make dramsys_smoke  run all DRAMSys SoC smoke modes (cpu, npu, video,
 #                       doom_smoke); exits nonzero if any mode fails
+#   make dramsys_phy_bridge  run the automated nonzero-PHY DDR5 bridge latency
+#                       check; exits nonzero on failure
 #   make clean      remove build artifacts and the VCD dump
 #
 #   Add PTM_C=1 to build with PTM-C in place of the systolic array (see below).
@@ -846,6 +848,20 @@ dramsys_smoke:
 	  wsl.exe -e bash sim/dramsys/run_soc_smoke_all.sh; \
 	else \
 	  bash sim/dramsys/run_soc_smoke_all.sh; \
+	fi
+
+# ---------------------------------------------------------------------------
+# DRAMSys nonzero-PHY DDR5 bridge latency check
+# ---------------------------------------------------------------------------
+.PHONY: dramsys_phy_bridge
+dramsys_phy_bridge:
+	@if [ "$$(uname -s)" = "Linux" ]; then \
+	  bash sim/dramsys/run_ddr5_phy_bridge_test.sh; \
+	elif command -v wsl.exe >/dev/null 2>&1; then \
+	  WSLENV="$${WSLENV:+$$WSLENV:}DRAMSYS_ROOT/p:BUILD_DIR/p" \
+	  wsl.exe -e bash sim/dramsys/run_ddr5_phy_bridge_test.sh; \
+	else \
+	  bash sim/dramsys/run_ddr5_phy_bridge_test.sh; \
 	fi
 
 # ---------------------------------------------------------------------------

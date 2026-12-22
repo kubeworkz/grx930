@@ -451,6 +451,15 @@ The script requires `[tb] PASS`, checks the exact read and write response
 latency cycles for all five transactions, prints `[phy-bridge] PASS`, and
 exits 0 on success.
 
+From `c930`, run the same check with Make:
+
+```sh
+make dramsys_phy_bridge
+```
+
+The target runs in WSL when Make runs on Windows. Set `DRAMSYS_ROOT` or
+`BUILD_DIR` to override the defaults.
+
 Run the bridge test:
 
 ```sh
