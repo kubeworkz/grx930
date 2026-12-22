@@ -69,10 +69,10 @@ index bf13f66..3bfe897 100644
                                                           std::move(command),
 diff --git a/cmake/patches/ApplyDramutilsDdr5Timing.cmake b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
 new file mode 100644
-index 0000000..32cbd6c
+index 0000000..e1362aa
 --- /dev/null
 +++ b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,277 @@
 +# Adds the DDR5 self-refresh, mode-register/MPC, RCD, and DIMM fields to the fetched DRAMUtils header.
 +
 +if(NOT DEFINED DRAMUTILS_SOURCE_DIR)
@@ -330,6 +330,23 @@ index 0000000..32cbd6c
 +string(FIND "${content}" "uint64_t PHY_CA_Latency;" phy_field_pos)
 +if(phy_field_pos EQUAL -1)
 +    message(FATAL_ERROR "Failed to add PHY timing fields to ${header}")
++endif()
++
++string(FIND "${content}" "PHY_CA_Latency_PerDIMM;" has_per_dimm_phy_fields)
++if(has_per_dimm_phy_fields EQUAL -1)
++    string(REPLACE
++        "    uint64_t PHY_Write_Latency;\n};"
++        "    uint64_t PHY_Write_Latency;\n    std::optional<std::vector<uint64_t>> PHY_CA_Latency_PerDIMM;\n    std::optional<std::vector<uint64_t>> PHY_Read_Latency_PerDIMM;\n    std::optional<std::vector<uint64_t>> PHY_Write_Latency_PerDIMM;\n};"
++        content "${content}")
++    string(REPLACE
++        "                            PHY_Write_Latency))"
++        "                            PHY_Write_Latency,\n                            PHY_CA_Latency_PerDIMM,\n                            PHY_Read_Latency_PerDIMM,\n                            PHY_Write_Latency_PerDIMM))"
++        content "${content}")
++endif()
++
++string(FIND "${content}" "PHY_CA_Latency_PerDIMM;" per_dimm_phy_field_pos)
++if(per_dimm_phy_field_pos EQUAL -1)
++    message(FATAL_ERROR "Failed to add per-DIMM PHY timing fields to ${header}")
 +endif()
 +
 +file(WRITE "${header}" "${content}")
@@ -917,14 +934,15 @@ index 218e0ce..dbeed29 100644
  
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
 new file mode 100644
-index 0000000..6f5c4d8
+index 0000000..bd68c7b
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,519 @@
 +#include "MemSpecDDR5.h"
 +
 +#include <algorithm>
 +#include <iostream>
++#include <optional>
 +
 +using namespace sc_core;
 +using namespace tlm;
@@ -973,6 +991,32 @@ index 0000000..6f5c4d8
 +    {
 +        const uint64_t adder = (i < adders.size()) ? adders[i] : 0;
 +        result.push_back(tCK * static_cast<double>(adder));
++    }
++    return result;
++}
++
++std::vector<sc_time> parsePhyDelays(
++    const std::optional<std::vector<uint64_t>>& perDimmDelays,
++    uint64_t channelDelay,
++    uint64_t dimmsPerChannel,
++    sc_time tCK,
++    const char* fieldName)
++{
++    std::vector<sc_time> result;
++    result.reserve(static_cast<std::size_t>(dimmsPerChannel));
++    if (perDimmDelays.has_value())
++    {
++        if (perDimmDelays->size() != dimmsPerChannel)
++            SC_REPORT_FATAL(
++                "MemSpecDDR5",
++                (std::string(fieldName) + " must have one entry per DIMM.").c_str());
++        for (const uint64_t delay : *perDimmDelays)
++            result.push_back(tCK * static_cast<double>(delay));
++    }
++    else
++    {
++        const sc_time delay = tCK * static_cast<double>(channelDelay);
++        result.assign(static_cast<std::size_t>(dimmsPerChannel), delay);
 +    }
 +    return result;
 +}
@@ -1069,9 +1113,21 @@ index 0000000..6f5c4d8
 +    tZQLAT(tCK * memSpec.memtimingspec.ZQLAT),
 +    tECSc(tCK * static_cast<double>(memSpec.memtimingspec.ECSc)),
 +    tECSint(tCK * static_cast<double>(memSpec.memtimingspec.ECSint)),
-+    tPHYCA(tCK * static_cast<double>(memSpec.memtimingspec.PHY_CA_Latency)),
-+    tPHYRead(tCK * static_cast<double>(memSpec.memtimingspec.PHY_Read_Latency)),
-+    tPHYWrite(tCK * static_cast<double>(memSpec.memtimingspec.PHY_Write_Latency)),
++    tPHYCA(parsePhyDelays(memSpec.memtimingspec.PHY_CA_Latency_PerDIMM,
++                          memSpec.memtimingspec.PHY_CA_Latency,
++                          memSpec.memarchitecturespec.nbrOfDIMMsPerChannel,
++                          tCK,
++                          "PHY_CA_Latency_PerDIMM")),
++    tPHYRead(parsePhyDelays(memSpec.memtimingspec.PHY_Read_Latency_PerDIMM,
++                            memSpec.memtimingspec.PHY_Read_Latency,
++                            memSpec.memarchitecturespec.nbrOfDIMMsPerChannel,
++                            tCK,
++                            "PHY_Read_Latency_PerDIMM")),
++    tPHYWrite(parsePhyDelays(memSpec.memtimingspec.PHY_Write_Latency_PerDIMM,
++                             memSpec.memtimingspec.PHY_Write_Latency,
++                             memSpec.memarchitecturespec.nbrOfDIMMsPerChannel,
++                             tCK,
++                             "PHY_Write_Latency_PerDIMM")),
 +    dimmsPerChannel(memSpec.memarchitecturespec.nbrOfDIMMsPerChannel),
 +    ranksPerDIMM(memSpec.memarchitecturespec.nbrOfDIMMRanks),
 +    dimmType(parseDimmType(memSpec.memarchitecturespec.dimmType)),
@@ -1292,13 +1348,13 @@ index 0000000..6f5c4d8
 +}
 +
 +TimeInterval MemSpecDDR5::getHostDataStrobeInterval(Command command,
-+                                                   sc_time rcdLatency) const
++                                                   std::size_t dimmRelative) const
 +{
-+    const sc_time commandToDram = tPHYCA + rcdLatency;
++    const sc_time commandToDram = tPHYCA[dimmRelative] + tRCDLatency[dimmRelative];
 +    if (command == Command::RD || command == Command::RDA)
 +    {
-+        const sc_time dataStart =
-+            commandToDram + tRL + tRDDQS + tDBReadLatency + tPHYRead;
++        const sc_time dataStart = commandToDram + tRL + tRDDQS + tDBReadLatency +
++                                  tPHYRead[dimmRelative];
 +        const sc_time windowStart =
 +            (dataStart > tRPRE) ? dataStart - tRPRE : SC_ZERO_TIME;
 +        return {windowStart, dataStart + burstDuration + tRPST};
@@ -1307,14 +1363,14 @@ index 0000000..6f5c4d8
 +        command == Command::MWRA)
 +    {
 +        const sc_time dataArrival = commandToDram + tWL + tDBWriteLatency;
-+        if (tPHYWrite > dataArrival)
++        if (tPHYWrite[dimmRelative] > dataArrival)
 +        {
 +            SC_REPORT_FATAL(
 +                "MemSpecDDR5",
 +                "PHY_Write_Latency requires write data to launch before the write command.");
 +            return {};
 +        }
-+        const sc_time dataLaunch = dataArrival - tPHYWrite;
++        const sc_time dataLaunch = dataArrival - tPHYWrite[dimmRelative];
 +        const sc_time windowStart =
 +            (dataLaunch > tWPRE) ? dataLaunch - tWPRE : SC_ZERO_TIME;
 +        return {windowStart, dataLaunch + burstDuration + tWPST};
@@ -1367,9 +1423,9 @@ index 0000000..6f5c4d8
 +}
 +
 +TimeInterval MemSpecDDR5::getQcaCommandInterval(Command command,
-+                                                sc_time rcdLatency) const
++                                                std::size_t dimmRelative) const
 +{
-+    const sc_time commandTime = tPHYCA + rcdLatency;
++    const sc_time commandTime = tPHYCA[dimmRelative] + tRCDLatency[dimmRelative];
 +    const sc_time setup = getQcaCommandSetupTime();
 +    // Clamp the setup lead at zero delay without shrinking the QCA window.
 +    const sc_time start =
@@ -1403,10 +1459,10 @@ index 0000000..6f5c4d8
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
 new file mode 100644
-index 0000000..20c46e7
+index 0000000..c23e54c
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,158 @@
 +// Minimal DDR5 memory spec: all-bank and same-bank refresh, refresh management, and power-down.
 +
 +#ifndef MEMSPECDDR5_H
@@ -1416,6 +1472,7 @@ index 0000000..20c46e7
 +
 +#include <DRAMUtils/memspec/standards/MemSpecDDR5.h>
 +
++#include <cstddef>
 +#include <cstdint>
 +#include <string>
 +#include <systemc>
@@ -1497,9 +1554,9 @@ index 0000000..20c46e7
 +    const sc_core::sc_time tZQLAT;
 +    const sc_core::sc_time tECSc;
 +    const sc_core::sc_time tECSint;
-+    const sc_core::sc_time tPHYCA;
-+    const sc_core::sc_time tPHYRead;
-+    const sc_core::sc_time tPHYWrite;
++    const std::vector<sc_core::sc_time> tPHYCA;
++    const std::vector<sc_core::sc_time> tPHYRead;
++    const std::vector<sc_core::sc_time> tPHYWrite;
 +
 +    const uint64_t dimmsPerChannel;
 +    const uint64_t ranksPerDIMM;
@@ -1529,9 +1586,18 @@ index 0000000..20c46e7
 +
 +    [[nodiscard]] bool requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const override;
 +    [[nodiscard]] sc_core::sc_time getDataBufferDelay(Command command) const;
-+    [[nodiscard]] sc_core::sc_time getPhyCommandDelay() const { return tPHYCA; }
-+    [[nodiscard]] sc_core::sc_time getPhyReadDelay() const { return tPHYRead; }
-+    [[nodiscard]] sc_core::sc_time getPhyWriteDelay() const { return tPHYWrite; }
++    [[nodiscard]] sc_core::sc_time getPhyCommandDelay(std::size_t dimmRelative) const
++    {
++        return tPHYCA[dimmRelative];
++    }
++    [[nodiscard]] sc_core::sc_time getPhyReadDelay(std::size_t dimmRelative) const
++    {
++        return tPHYRead[dimmRelative];
++    }
++    [[nodiscard]] sc_core::sc_time getPhyWriteDelay(std::size_t dimmRelative) const
++    {
++        return tPHYWrite[dimmRelative];
++    }
 +    [[nodiscard]] sc_core::sc_time getHostCommandLength(Command command) const override;
 +    [[nodiscard]] double getHostCommandLengthInCycles(Command command) const override;
 +    [[nodiscard]] sc_core::sc_time getQcaCommandLength(Command command) const;
@@ -1541,9 +1607,9 @@ index 0000000..20c46e7
 +    [[nodiscard]] sc_core::sc_time getQcaCommandHoldTime() const;
 +    [[nodiscard]] double getQcaCommandHoldInCycles() const;
 +    [[nodiscard]] TimeInterval getQcaCommandInterval(Command command,
-+                                                    sc_core::sc_time rcdLatency) const;
++                                                    std::size_t dimmRelative) const;
 +    [[nodiscard]] TimeInterval
-+    getHostDataStrobeInterval(Command command, sc_core::sc_time rcdLatency) const;
++    getHostDataStrobeInterval(Command command, std::size_t dimmRelative) const;
 +    [[nodiscard]] sc_core::sc_time getEcsOperationTime() const;
 +
 +private:
@@ -1773,7 +1839,7 @@ index 6c9627e..c064243 100644
  #ifdef USE_DRAMPOWER
      [[nodiscard]] DRAMPower::CmdType toDRAMPowerCommand() const;
 diff --git a/src/DRAMSys/controller/Controller.cpp b/src/DRAMSys/controller/Controller.cpp
-index e3c5098..f96a4bf 100644
+index e3c5098..e827efd 100644
 --- a/src/DRAMSys/controller/Controller.cpp
 +++ b/src/DRAMSys/controller/Controller.cpp
 @@ -428,6 +428,18 @@ void Controller::controllerMethod()
@@ -1789,13 +1855,13 @@ index e3c5098..f96a4bf 100644
 +                const std::size_t dimmRelative =
 +                    static_cast<std::size_t>(rank) / ddr5Spec->ranksPerDIMM;
 +                ddr5RcdDelay = ddr5Spec->tRCDLatency[dimmRelative];
-+                commandDelay = ddr5Spec->tPHYCA + ddr5RcdDelay;
++                commandDelay = ddr5Spec->tPHYCA[dimmRelative] + ddr5RcdDelay;
 +            }
 +#endif
              if (command.isCasCommand())
              {
                  numberOfCasCommands++;
-@@ -442,14 +454,21 @@ void Controller::controllerMethod()
+@@ -442,14 +454,23 @@ void Controller::controllerMethod()
                  scheduler->removeRequest(*trans);
                  manageRequests(config.thinkDelayFw);
  
@@ -1814,18 +1880,20 @@ index e3c5098..f96a4bf 100644
 +#ifdef DDR5_SIM
 +                if (ddr5Spec != nullptr)
 +                {
++                    const std::size_t dimmRelative =
++                        static_cast<std::size_t>(rank) / ddr5Spec->ranksPerDIMM;
 +                    const TimeInterval hostInterval =
-+                        ddr5Spec->getHostDataStrobeInterval(command, ddr5RcdDelay);
++                        ddr5Spec->getHostDataStrobeInterval(command, dimmRelative);
 +                    responseDelay = hostInterval.end + config.thinkDelayBw;
 +                    if (!trans->is_read())
-+                        responseDelay += ddr5Spec->tPHYWrite;
++                        responseDelay += ddr5Spec->tPHYWrite[dimmRelative];
 +                }
 +#endif
 +                respQueue->insertPayload(trans, sc_time_stamp() + responseDelay);
  
                  sc_time triggerTime = respQueue->getTriggerTime();
                  if (triggerTime != sc_max_time())
-@@ -460,8 +479,8 @@ void Controller::controllerMethod()
+@@ -460,8 +481,8 @@ void Controller::controllerMethod()
              if (ranksNumberOfPayloads[rank] == 0)
                  powerDownManagers[rank]->triggerEntry();
  
@@ -1836,7 +1904,7 @@ index e3c5098..f96a4bf 100644
              trans->set_extension<CommandExtension>(&ext);
              iSocket->b_transport(*trans, delay);
              trans->clear_extension<CommandExtension>();
-@@ -580,7 +599,8 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
+@@ -580,7 +601,8 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
      trans.set_extension<ControllerExtension>(&controllerExt);
  
      // Create dummy command for b_transport
@@ -1888,7 +1956,7 @@ index bd7967e..b98d4ba 100644
      const size_t bankOffset = controllerID * memSpec.banksPerChannel;
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.cpp b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
 new file mode 100644
-index 0000000..b4badd3
+index 0000000..499450c
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
 @@ -0,0 +1,1085 @@
@@ -2017,9 +2085,9 @@ index 0000000..b4badd3
 +            "PHY_CA_Latency, PHY_Read_Latency, and PHY_Write_Latency.");
 +    for (std::size_t dimm = 0; dimm < memSpec.dimmsPerChannel; ++dimm)
 +    {
-+        const sc_time latestWriteDelay = memSpec.tPHYCA + memSpec.tRCDLatency[dimm] +
++        const sc_time latestWriteDelay = memSpec.tPHYCA[dimm] + memSpec.tRCDLatency[dimm] +
 +                                         memSpec.tWL + memSpec.tDBWriteLatency;
-+        if (memSpec.tPHYWrite > latestWriteDelay)
++        if (memSpec.tPHYWrite[dimm] > latestWriteDelay)
 +            SC_REPORT_FATAL(
 +                "CheckerDDR5",
 +                "PHY_Write_Latency requires write data to launch before the write command.");
@@ -2058,7 +2126,8 @@ index 0000000..b4badd3
 +        {
 +            const std::size_t dimmRelative = rankRelative / memSpec.ranksPerDIMM;
 +            ecsDeadlines[Rank(channel * memSpec.ranksPerChannel + rankRelative)] =
-+                memSpec.tPHYCA + memSpec.tRCDLatency[dimmRelative] + memSpec.tECSint;
++                memSpec.tPHYCA[dimmRelative] + memSpec.tRCDLatency[dimmRelative] +
++                memSpec.tECSint;
 +        }
 +    }
 +    bankActive.assign(memSpec.numberOfChannels * memSpec.banksPerChannel, false);
@@ -2084,8 +2153,7 @@ index 0000000..b4badd3
 +    nextCommandOnBus = std::vector<sc_time>(memSpec.numberOfChannels, SC_ZERO_TIME);
 +    nextQcaCommandOnBus = std::vector<sc_time>(
 +        memSpec.numberOfChannels * memSpec.dimmsPerChannel, SC_ZERO_TIME);
-+    hostReadWindows = std::vector<std::vector<HostDataWindow>>(memSpec.numberOfChannels);
-+    hostWriteWindows = std::vector<std::vector<HostDataWindow>>(memSpec.numberOfChannels);
++    hostDataWindows = std::vector<std::vector<HostDataWindow>>(memSpec.numberOfChannels);
 +}
 +
 +sc_time CheckerDDR5::getDataBufferDelay(Command command) const
@@ -2093,19 +2161,19 @@ index 0000000..b4badd3
 +    return memSpec.getDataBufferDelay(command);
 +}
 +
-+sc_time CheckerDDR5::getPhyCommandDelay() const
++sc_time CheckerDDR5::getPhyCommandDelay(std::size_t dimmRelative) const
 +{
-+    return memSpec.getPhyCommandDelay();
++    return memSpec.getPhyCommandDelay(dimmRelative);
 +}
 +
-+sc_time CheckerDDR5::getPhyReadDelay() const
++sc_time CheckerDDR5::getPhyReadDelay(std::size_t dimmRelative) const
 +{
-+    return memSpec.getPhyReadDelay();
++    return memSpec.getPhyReadDelay(dimmRelative);
 +}
 +
-+sc_time CheckerDDR5::getPhyWriteDelay() const
++sc_time CheckerDDR5::getPhyWriteDelay(std::size_t dimmRelative) const
 +{
-+    return memSpec.getPhyWriteDelay();
++    return memSpec.getPhyWriteDelay(dimmRelative);
 +}
 +
 +sc_time CheckerDDR5::getHostCommandLength(Command command) const
@@ -2129,9 +2197,9 @@ index 0000000..b4badd3
 +}
 +
 +TimeInterval CheckerDDR5::getQcaCommandInterval(Command command,
-+                                                sc_time rcdLatency) const
++                                                std::size_t dimmRelative) const
 +{
-+    return memSpec.getQcaCommandInterval(command, rcdLatency);
++    return memSpec.getQcaCommandInterval(command, dimmRelative);
 +}
 +
 +void CheckerDDR5::validateEcsInterval(Command command,
@@ -2152,7 +2220,7 @@ index 0000000..b4badd3
 +                                          std::size_t dimmRelative,
 +                                          int controllerID,
 +                                          sc_time earliestHost,
-+                                          sc_time rcdDelay) const
++                                          sc_time commandDelay) const
 +{
 +    const bool refresh = command == Command::REFAB;
 +    const bool write = isWriteCommand(command);
@@ -2247,7 +2315,7 @@ index 0000000..b4badd3
 +    const std::size_t maxIterations = moduleActivities.size() + 2;
 +    for (std::size_t iteration = 0; iteration < maxIterations; ++iteration)
 +    {
-+        const sc_time start = candidateHost + memSpec.tPHYCA + rcdDelay + activityStart;
++        const sc_time start = candidateHost + commandDelay + activityStart;
 +        const sc_time end = start + activityDuration;
 +        const bool channelConflict = hasConflict(channelLimit, true, false, start, end);
 +        const bool dimmConflict = hasConflict(dimmLimit, false, true, start, end);
@@ -2273,28 +2341,35 @@ index 0000000..b4badd3
 +    const bool read = isReadCommand(command);
 +    if (!read && !isWriteCommand(command))
 +        return candidateHost;
-+    // Keep the existing timing when no PHY data delay is configured.
-+    if (memSpec.tPHYRead == SC_ZERO_TIME && memSpec.tPHYWrite == SC_ZERO_TIME)
++    bool hasDataDelay = false;
++    for (std::size_t dimm = 0; dimm < memSpec.dimmsPerChannel; ++dimm)
++    {
++        if (memSpec.tPHYRead[dimm] != SC_ZERO_TIME ||
++            memSpec.tPHYWrite[dimm] != SC_ZERO_TIME)
++        {
++            hasDataDelay = true;
++            break;
++        }
++    }
++    if (!hasDataDelay)
 +        return candidateHost;
 +
-+    const sc_time rcdDelay = memSpec.tRCDLatency[dimmRelative];
-+    const TimeInterval relative = memSpec.getHostDataStrobeInterval(command, rcdDelay);
++    const TimeInterval relative = memSpec.getHostDataStrobeInterval(command, dimmRelative);
 +    const std::size_t channel = static_cast<std::size_t>(controllerID);
-+    const auto& oppositeWindows = read ? hostWriteWindows[channel] : hostReadWindows[channel];
++    const auto& windows = hostDataWindows[channel];
 +
 +    sc_time earliestHost = candidateHost;
-+    const std::size_t maxIterations = oppositeWindows.size() + 1;
++    const std::size_t maxIterations = windows.size() + 1;
 +    for (std::size_t iteration = 0; iteration < maxIterations; ++iteration)
 +    {
 +        const sc_time windowStart = earliestHost + relative.start;
 +        const sc_time windowEnd = earliestHost + relative.end;
 +        sc_time nextHost = earliestHost;
-+        for (const HostDataWindow& window : oppositeWindows)
++        for (const HostDataWindow& window : windows)
 +        {
 +            if (window.end <= windowStart || window.start >= windowEnd)
 +                continue;
-+            if (window.end > windowStart)
-+                nextHost = std::max(nextHost, earliestHost + (window.end - windowStart));
++            nextHost = std::max(nextHost, earliestHost + (window.end - windowStart));
 +        }
 +        if (nextHost == earliestHost)
 +            break;
@@ -2305,20 +2380,15 @@ index 0000000..b4badd3
 +
 +void CheckerDDR5::pruneHostDataWindows(const sc_time& currentTime)
 +{
-+    auto prune = [&](std::vector<std::vector<HostDataWindow>>& windows)
++    for (auto& channelWindows : hostDataWindows)
 +    {
-+        for (auto& channelWindows : windows)
-+        {
-+            channelWindows.erase(
-+                std::remove_if(channelWindows.begin(),
-+                               channelWindows.end(),
-+                               [&](const HostDataWindow& window)
-+                               { return window.end <= currentTime; }),
-+                channelWindows.end());
-+        }
-+    };
-+    prune(hostReadWindows);
-+    prune(hostWriteWindows);
++        channelWindows.erase(
++            std::remove_if(channelWindows.begin(),
++                           channelWindows.end(),
++                           [&](const HostDataWindow& window)
++                           { return window.end <= currentTime; }),
++            channelWindows.end());
++    }
 +}
 +
 +sc_time CheckerDDR5::timeToSatisfyConstraints(Command command,
@@ -2343,7 +2413,7 @@ index 0000000..b4badd3
 +    const std::size_t dimmBusIndex =
 +        static_cast<std::size_t>(controllerID) * memSpec.dimmsPerChannel + dimmRelative;
 +    const sc_time rcdDelay = memSpec.tRCDLatency[dimmRelative];
-+    const sc_time commandDelay = memSpec.tPHYCA + rcdDelay;
++    const sc_time commandDelay = memSpec.tPHYCA[dimmRelative] + rcdDelay;
 +    validateEcsInterval(command, rank, sc_time_stamp() + commandDelay);
 +
 +    sc_time earliestDramConstraint = SC_ZERO_TIME;
@@ -2397,15 +2467,14 @@ index 0000000..b4badd3
 +
 +    const std::size_t channel = static_cast<std::size_t>(controllerID);
 +    const std::size_t maxIterations = moduleActivities.size() +
-+                                      hostReadWindows[channel].size() +
-+                                      hostWriteWindows[channel].size() + 4;
++                                      hostDataWindows[channel].size() + 4;
 +    sc_time earliestHost = earliestTimeToStart;
 +    for (std::size_t iteration = 0; iteration < maxIterations; ++iteration)
 +    {
 +        const sc_time withHostBus =
 +            applyHostDataBusConstraints(command, dimmRelative, controllerID, earliestHost);
 +        const sc_time withModuleLimits =
-+            applyModuleDieLimits(command, dimmRelative, controllerID, withHostBus, rcdDelay);
++            applyModuleDieLimits(command, dimmRelative, controllerID, withHostBus, commandDelay);
 +        if (withModuleLimits == earliestHost)
 +            break;
 +        earliestHost = withModuleLimits;
@@ -2459,7 +2528,8 @@ index 0000000..b4badd3
 +                          " command is " + command.toString());
 +
 +    const sc_time hostTime = sc_time_stamp();
-+    const sc_time currentTime = hostTime + memSpec.tPHYCA + memSpec.tRCDLatency[dimmRelative];
++    const sc_time currentTime =
++        hostTime + memSpec.tPHYCA[dimmRelative] + memSpec.tRCDLatency[dimmRelative];
 +    validateEcsInterval(command, rankAbsolute, currentTime);
 +    if (isEcsTrigger(command))
 +        ecsDeadlines[rankAbsolute] = currentTime + memSpec.tECSint;
@@ -2968,10 +3038,8 @@ index 0000000..b4badd3
 +    if (isReadCommand(command) || isWriteCommand(command))
 +    {
 +        const TimeInterval relative =
-+            memSpec.getHostDataStrobeInterval(command, memSpec.tRCDLatency[dimmRelative]);
-+        auto& windows = isReadCommand(command)
-+                            ? hostReadWindows[static_cast<std::size_t>(controllerID)]
-+                            : hostWriteWindows[static_cast<std::size_t>(controllerID)];
++            memSpec.getHostDataStrobeInterval(command, dimmRelative);
++        auto& windows = hostDataWindows[static_cast<std::size_t>(controllerID)];
 +        windows.push_back({hostTime + relative.start, hostTime + relative.end});
 +    }
 +}
@@ -2979,10 +3047,10 @@ index 0000000..b4badd3
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
 new file mode 100644
-index 0000000..32cd1d2
+index 0000000..678e147
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,115 @@
 +// Minimal DDR5 timing checker: all-bank and same-bank refresh, refresh management, power-down.
 +
 +#ifndef CHECKERDDR5_H
@@ -3008,15 +3076,15 @@ index 0000000..32cd1d2
 +    [[nodiscard]] sc_core::sc_time timeToSatisfyConstraints(Command command, const tlm::tlm_generic_payload& payload, int controllerID) const override;
 +    void insert(Command command, const tlm::tlm_generic_payload& payload, int controllerID) override;
 +    [[nodiscard]] sc_core::sc_time getDataBufferDelay(Command command) const;
-+    [[nodiscard]] sc_core::sc_time getPhyCommandDelay() const;
-+    [[nodiscard]] sc_core::sc_time getPhyReadDelay() const;
-+    [[nodiscard]] sc_core::sc_time getPhyWriteDelay() const;
++    [[nodiscard]] sc_core::sc_time getPhyCommandDelay(std::size_t dimmRelative) const;
++    [[nodiscard]] sc_core::sc_time getPhyReadDelay(std::size_t dimmRelative) const;
++    [[nodiscard]] sc_core::sc_time getPhyWriteDelay(std::size_t dimmRelative) const;
 +    [[nodiscard]] sc_core::sc_time getHostCommandLength(Command command) const;
 +    [[nodiscard]] sc_core::sc_time getQcaCommandLength(Command command) const;
 +    [[nodiscard]] sc_core::sc_time getQcaCommandSetupTime() const;
 +    [[nodiscard]] sc_core::sc_time getQcaCommandHoldTime() const;
 +    [[nodiscard]] TimeInterval getQcaCommandInterval(Command command,
-+                                                    sc_core::sc_time rcdLatency) const;
++                                                    std::size_t dimmRelative) const;
 +
 +private:
 +    static constexpr std::size_t kMpcTargetCount = 3;
@@ -3075,8 +3143,7 @@ index 0000000..32cd1d2
 +        sc_core::sc_time start;
 +        sc_core::sc_time end;
 +    };
-+    std::vector<std::vector<HostDataWindow>> hostReadWindows;
-+    std::vector<std::vector<HostDataWindow>> hostWriteWindows;
++    std::vector<std::vector<HostDataWindow>> hostDataWindows;
 +
 +    void validateEcsInterval(Command command,
 +                             Rank rank,
@@ -3093,7 +3160,7 @@ index 0000000..32cd1d2
 +                         std::size_t dimmRelative,
 +                         int controllerID,
 +                         sc_core::sc_time earliestHost,
-+                         sc_core::sc_time rcdDelay) const;
++                         sc_core::sc_time commandDelay) const;
 +};
 +
 +} // namespace DRAMSys
@@ -5069,10 +5136,10 @@ index 0000000..0d717fc
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..2c31288
+index 0000000..080628a
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,3285 @@
+@@ -0,0 +1,3541 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -5536,8 +5603,7 @@ index 0000000..2c31288
 +            << caCase.mode;
 +        EXPECT_EQ(memSpec.getQcaCommandHoldTime(), holdTime) << caCase.mode;
 +        const auto interval =
-+            memSpec.getQcaCommandInterval(DRAMSys::Command::RD,
-+                                          memSpec.tRCDLatency[0]);
++            memSpec.getQcaCommandInterval(DRAMSys::Command::RD, 0);
 +        EXPECT_EQ(interval.start, memSpec.tCK * caCase.intervalStartCycles)
 +            << caCase.mode;
 +        EXPECT_EQ(interval.end, memSpec.tCK * caCase.intervalEndCycles)
@@ -5577,10 +5643,10 @@ index 0000000..2c31288
 +    EXPECT_EQ(sdr2.getQcaCommandSetupTime(), SC_ZERO_TIME);
 +    EXPECT_EQ(sdr2.getQcaCommandHoldTime(), sdr2.tCK);
 +
-+    const auto sdr1Interval = sdr1.getQcaCommandInterval(
-+        DRAMSys::Command::RD, sdr1.tRCDLatency[0]);
-+    const auto sdr2Interval = sdr2.getQcaCommandInterval(
-+        DRAMSys::Command::RD, sdr2.tRCDLatency[0]);
++    const auto sdr1Interval =
++        sdr1.getQcaCommandInterval(DRAMSys::Command::RD, 0);
++    const auto sdr2Interval =
++        sdr2.getQcaCommandInterval(DRAMSys::Command::RD, 0);
 +    EXPECT_EQ(sdr1Interval.start + sdr1.tCK, sdr2Interval.start);
 +    EXPECT_EQ(sdr1Interval.end + sdr1.tCK, sdr2Interval.end);
 +    EXPECT_EQ(sdr1Interval.end - sdr1Interval.start, sdr1.getQcaCommandLength(
@@ -5605,8 +5671,7 @@ index 0000000..2c31288
 +        DRAMSys::MemSpecDDR5 memSpec(tuned);
 +        const sc_time qcaLength = memSpec.getQcaCommandLength(DRAMSys::Command::RD);
 +        const auto interval =
-+            memSpec.getQcaCommandInterval(DRAMSys::Command::RD,
-+                                          memSpec.tRCDLatency[0]);
++            memSpec.getQcaCommandInterval(DRAMSys::Command::RD, 0);
 +        EXPECT_EQ(interval.start, SC_ZERO_TIME) << mode;
 +        EXPECT_EQ(interval.end, qcaLength) << mode;
 +        EXPECT_EQ(interval.end - interval.start, qcaLength) << mode;
@@ -5691,17 +5756,22 @@ index 0000000..2c31288
 +        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
 +    DRAMSys::MemSpecDDR5 memSpec(raw);
 +
-+    EXPECT_EQ(memSpec.tPHYCA, SC_ZERO_TIME);
-+    EXPECT_EQ(memSpec.tPHYRead, SC_ZERO_TIME);
-+    EXPECT_EQ(memSpec.tPHYWrite, SC_ZERO_TIME);
-+    EXPECT_EQ(memSpec.getPhyCommandDelay(), SC_ZERO_TIME);
-+    EXPECT_EQ(memSpec.getPhyReadDelay(), SC_ZERO_TIME);
-+    EXPECT_EQ(memSpec.getPhyWriteDelay(), SC_ZERO_TIME);
++    ASSERT_EQ(memSpec.tPHYCA.size(), 1U);
++    ASSERT_EQ(memSpec.tPHYRead.size(), 1U);
++    ASSERT_EQ(memSpec.tPHYWrite.size(), 1U);
++    EXPECT_EQ(memSpec.tPHYCA[0], SC_ZERO_TIME);
++    EXPECT_EQ(memSpec.tPHYRead[0], SC_ZERO_TIME);
++    EXPECT_EQ(memSpec.tPHYWrite[0], SC_ZERO_TIME);
++    EXPECT_EQ(memSpec.getPhyCommandDelay(0), SC_ZERO_TIME);
++    EXPECT_EQ(memSpec.getPhyReadDelay(0), SC_ZERO_TIME);
++    EXPECT_EQ(memSpec.getPhyWriteDelay(0), SC_ZERO_TIME);
 +    EXPECT_EQ(memSpec.tRPST, memSpec.tCK * 1.0);
 +    EXPECT_EQ(memSpec.tWPST, memSpec.tCK * 1.0);
 +    EXPECT_EQ(memSpec.tRDDQS, SC_ZERO_TIME);
 +
 +    auto tuned = raw;
++    tuned.memarchitecturespec.dimmType = "RDIMM";
++    tuned.memtimingspec.RCD_LatencyAdder = {2};
 +    tuned.memtimingspec.PHY_CA_Latency = 4;
 +    tuned.memtimingspec.PHY_Read_Latency = 10;
 +    tuned.memtimingspec.PHY_Write_Latency = 6;
@@ -5710,35 +5780,38 @@ index 0000000..2c31288
 +    tuned.memtimingspec.RDDQS = 1;
 +    DRAMSys::MemSpecDDR5 tunedSpec(tuned);
 +
-+    EXPECT_EQ(tunedSpec.tPHYCA, tunedSpec.tCK * 4.0);
-+    EXPECT_EQ(tunedSpec.tPHYRead, tunedSpec.tCK * 10.0);
-+    EXPECT_EQ(tunedSpec.tPHYWrite, tunedSpec.tCK * 6.0);
-+    EXPECT_EQ(tunedSpec.getPhyCommandDelay(), tunedSpec.tCK * 4.0);
-+    EXPECT_EQ(tunedSpec.getPhyReadDelay(), tunedSpec.tCK * 10.0);
-+    EXPECT_EQ(tunedSpec.getPhyWriteDelay(), tunedSpec.tCK * 6.0);
++    ASSERT_EQ(tunedSpec.tPHYCA.size(), 1U);
++    ASSERT_EQ(tunedSpec.tPHYRead.size(), 1U);
++    ASSERT_EQ(tunedSpec.tPHYWrite.size(), 1U);
++    EXPECT_EQ(tunedSpec.tPHYCA[0], tunedSpec.tCK * 4.0);
++    EXPECT_EQ(tunedSpec.tPHYRead[0], tunedSpec.tCK * 10.0);
++    EXPECT_EQ(tunedSpec.tPHYWrite[0], tunedSpec.tCK * 6.0);
++    EXPECT_EQ(tunedSpec.getPhyCommandDelay(0), tunedSpec.tCK * 4.0);
++    EXPECT_EQ(tunedSpec.getPhyReadDelay(0), tunedSpec.tCK * 10.0);
++    EXPECT_EQ(tunedSpec.getPhyWriteDelay(0), tunedSpec.tCK * 6.0);
 +    EXPECT_EQ(tunedSpec.tRPST, tunedSpec.tCK * 3.0);
 +    EXPECT_EQ(tunedSpec.tWPST, tunedSpec.tCK * 2.0);
 +    EXPECT_EQ(tunedSpec.tRDDQS, tunedSpec.tCK * 1.0);
 +
 +    const sc_time tBurst = tunedSpec.tCK * 8.0;
-+    const sc_time rcdLatency = tunedSpec.tCK * 2.0;
++    const sc_time rcdLatency = tunedSpec.tRCDLatency[0];
 +    const auto readInterval =
-+        tunedSpec.getHostDataStrobeInterval(DRAMSys::Command::RD, rcdLatency);
++        tunedSpec.getHostDataStrobeInterval(DRAMSys::Command::RD, 0);
 +    EXPECT_EQ(readInterval.start,
-+              tunedSpec.tPHYCA + rcdLatency + tunedSpec.tRL + tunedSpec.tRDDQS +
-+                  tunedSpec.tDBReadLatency + tunedSpec.tPHYRead - tunedSpec.tRPRE);
++              tunedSpec.tPHYCA[0] + rcdLatency + tunedSpec.tRL + tunedSpec.tRDDQS +
++                  tunedSpec.tDBReadLatency + tunedSpec.tPHYRead[0] - tunedSpec.tRPRE);
 +    EXPECT_EQ(readInterval.end,
-+              tunedSpec.tPHYCA + rcdLatency + tunedSpec.tRL + tunedSpec.tRDDQS +
-+                  tunedSpec.tDBReadLatency + tunedSpec.tPHYRead + tBurst + tunedSpec.tRPST);
++              tunedSpec.tPHYCA[0] + rcdLatency + tunedSpec.tRL + tunedSpec.tRDDQS +
++                  tunedSpec.tDBReadLatency + tunedSpec.tPHYRead[0] + tBurst + tunedSpec.tRPST);
 +
 +    const auto writeInterval =
-+        tunedSpec.getHostDataStrobeInterval(DRAMSys::Command::WR, rcdLatency);
++        tunedSpec.getHostDataStrobeInterval(DRAMSys::Command::WR, 0);
 +    EXPECT_EQ(writeInterval.start,
-+              tunedSpec.tPHYCA + rcdLatency + tunedSpec.tWL +
-+                  tunedSpec.tDBWriteLatency - tunedSpec.tPHYWrite - tunedSpec.tWPRE);
++              tunedSpec.tPHYCA[0] + rcdLatency + tunedSpec.tWL +
++                  tunedSpec.tDBWriteLatency - tunedSpec.tPHYWrite[0] - tunedSpec.tWPRE);
 +    EXPECT_EQ(writeInterval.end,
-+              tunedSpec.tPHYCA + rcdLatency + tunedSpec.tWL +
-+                  tunedSpec.tDBWriteLatency - tunedSpec.tPHYWrite + tBurst + tunedSpec.tWPST);
++              tunedSpec.tPHYCA[0] + rcdLatency + tunedSpec.tWL +
++                  tunedSpec.tDBWriteLatency - tunedSpec.tPHYWrite[0] + tBurst + tunedSpec.tWPST);
 +
 +    tlm::tlm_generic_payload payload;
 +    const auto readStrobe =
@@ -5773,21 +5846,133 @@ index 0000000..2c31288
 +    const sc_time tBurst = memSpec.tCK * 8.0;
 +    const sc_time rcdLatency = memSpec.tRCDLatency[0];
 +    const auto readInterval =
-+        memSpec.getHostDataStrobeInterval(DRAMSys::Command::RDA, rcdLatency);
++        memSpec.getHostDataStrobeInterval(DRAMSys::Command::RDA, 0);
 +    EXPECT_EQ(readInterval.start,
-+              memSpec.tPHYCA + rcdLatency + memSpec.tRL + memSpec.tRDDQS +
-+                  memSpec.tDBReadLatency + memSpec.tPHYRead - memSpec.tRPRE);
++              memSpec.tPHYCA[0] + rcdLatency + memSpec.tRL + memSpec.tRDDQS +
++                  memSpec.tDBReadLatency + memSpec.tPHYRead[0] - memSpec.tRPRE);
 +    EXPECT_EQ(readInterval.end,
-+              memSpec.tPHYCA + rcdLatency + memSpec.tRL + memSpec.tRDDQS +
-+                  memSpec.tDBReadLatency + memSpec.tPHYRead + tBurst + memSpec.tRPST);
++              memSpec.tPHYCA[0] + rcdLatency + memSpec.tRL + memSpec.tRDDQS +
++                  memSpec.tDBReadLatency + memSpec.tPHYRead[0] + tBurst + memSpec.tRPST);
 +    const auto writeInterval =
-+        memSpec.getHostDataStrobeInterval(DRAMSys::Command::MWRA, rcdLatency);
++        memSpec.getHostDataStrobeInterval(DRAMSys::Command::MWRA, 0);
 +    EXPECT_EQ(writeInterval.start,
-+              memSpec.tPHYCA + rcdLatency + memSpec.tWL + memSpec.tDBWriteLatency -
-+                  memSpec.tPHYWrite - memSpec.tWPRE);
++              memSpec.tPHYCA[0] + rcdLatency + memSpec.tWL + memSpec.tDBWriteLatency -
++                  memSpec.tPHYWrite[0] - memSpec.tWPRE);
 +    EXPECT_EQ(writeInterval.end,
-+              memSpec.tPHYCA + rcdLatency + memSpec.tWL + memSpec.tDBWriteLatency -
-+                  memSpec.tPHYWrite + tBurst + memSpec.tWPST);
++              memSpec.tPHYCA[0] + rcdLatency + memSpec.tWL + memSpec.tDBWriteLatency -
++                  memSpec.tPHYWrite[0] + tBurst + memSpec.tWPST);
++}
++
++TEST(DDR5MemSpec, PhyPerDimmTimingFields)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++
++    auto tuned = raw;
++    tuned.memarchitecturespec.nbrOfRanks = 2;
++    tuned.memarchitecturespec.nbrOfDIMMRanks = 1;
++    tuned.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++    tuned.memarchitecturespec.nbrOfPhysicalRanks = 2;
++    tuned.memarchitecturespec.nbrOfLogicalRanks = 2;
++    tuned.memarchitecturespec.dimmType = "RDIMM";
++    tuned.memarchitecturespec.RCD_CAMode = "SDR1";
++    tuned.memtimingspec.RCD_LatencyAdder = {2, 0};
++    tuned.memtimingspec.PHY_CA_Latency = 9;
++    tuned.memtimingspec.PHY_Read_Latency = 11;
++    tuned.memtimingspec.PHY_Write_Latency = 7;
++    tuned.memtimingspec.PHY_CA_Latency_PerDIMM = std::vector<uint64_t>{4, 2};
++    tuned.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{10, 3};
++    tuned.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{6, 2};
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++
++    ASSERT_EQ(memSpec.tPHYCA.size(), 2U);
++    ASSERT_EQ(memSpec.tPHYRead.size(), 2U);
++    ASSERT_EQ(memSpec.tPHYWrite.size(), 2U);
++    EXPECT_EQ(memSpec.tPHYCA[0], memSpec.tCK * 4.0);
++    EXPECT_EQ(memSpec.tPHYCA[1], memSpec.tCK * 2.0);
++    EXPECT_EQ(memSpec.tPHYRead[0], memSpec.tCK * 10.0);
++    EXPECT_EQ(memSpec.tPHYRead[1], memSpec.tCK * 3.0);
++    EXPECT_EQ(memSpec.tPHYWrite[0], memSpec.tCK * 6.0);
++    EXPECT_EQ(memSpec.tPHYWrite[1], memSpec.tCK * 2.0);
++    EXPECT_EQ(memSpec.getPhyCommandDelay(0), memSpec.tPHYCA[0]);
++    EXPECT_EQ(memSpec.getPhyCommandDelay(1), memSpec.tPHYCA[1]);
++    EXPECT_EQ(memSpec.getPhyReadDelay(0), memSpec.tPHYRead[0]);
++    EXPECT_EQ(memSpec.getPhyReadDelay(1), memSpec.tPHYRead[1]);
++    EXPECT_EQ(memSpec.getPhyWriteDelay(0), memSpec.tPHYWrite[0]);
++    EXPECT_EQ(memSpec.getPhyWriteDelay(1), memSpec.tPHYWrite[1]);
++
++    const sc_time tBurst = memSpec.tCK * 8.0;
++    for (const std::size_t dimm : {0U, 1U})
++    {
++        const auto readInterval =
++            memSpec.getHostDataStrobeInterval(DRAMSys::Command::RD, dimm);
++        const sc_time readStart = memSpec.tPHYCA[dimm] + memSpec.tRCDLatency[dimm] +
++                                  memSpec.tRL + memSpec.tRDDQS + memSpec.tDBReadLatency +
++                                  memSpec.tPHYRead[dimm];
++        EXPECT_EQ(readInterval.start, readStart - memSpec.tRPRE) << dimm;
++        EXPECT_EQ(readInterval.end,
++                  readStart + tBurst + memSpec.tRPST) << dimm;
++        const auto writeInterval =
++            memSpec.getHostDataStrobeInterval(DRAMSys::Command::WR, dimm);
++        const sc_time writeLaunch = memSpec.tPHYCA[dimm] + memSpec.tRCDLatency[dimm] +
++                                    memSpec.tWL + memSpec.tDBWriteLatency -
++                                    memSpec.tPHYWrite[dimm];
++        EXPECT_EQ(writeInterval.start, writeLaunch - memSpec.tWPRE) << dimm;
++        EXPECT_EQ(writeInterval.end,
++                  writeLaunch + tBurst + memSpec.tWPST) << dimm;
++        const auto qcaInterval =
++            memSpec.getQcaCommandInterval(DRAMSys::Command::RD, dimm);
++        const sc_time commandTime = memSpec.tPHYCA[dimm] + memSpec.tRCDLatency[dimm];
++        EXPECT_EQ(qcaInterval.start, commandTime - memSpec.getQcaCommandSetupTime())
++            << dimm;
++        EXPECT_EQ(qcaInterval.end - qcaInterval.start,
++                  memSpec.getQcaCommandLength(DRAMSys::Command::RD))
++            << dimm;
++    }
++
++    auto fallback = raw;
++    fallback.memarchitecturespec.nbrOfRanks = 2;
++    fallback.memarchitecturespec.nbrOfDIMMRanks = 1;
++    fallback.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++    fallback.memarchitecturespec.nbrOfPhysicalRanks = 2;
++    fallback.memarchitecturespec.nbrOfLogicalRanks = 2;
++    fallback.memarchitecturespec.dimmType = "RDIMM";
++    fallback.memtimingspec.RCD_LatencyAdder = {0, 0};
++    fallback.memtimingspec.PHY_CA_Latency = 9;
++    fallback.memtimingspec.PHY_Read_Latency = 11;
++    fallback.memtimingspec.PHY_Write_Latency = 7;
++    DRAMSys::MemSpecDDR5 fallbackSpec(fallback);
++    ASSERT_EQ(fallbackSpec.tPHYCA.size(), 2U);
++    for (const std::size_t dimm : {0U, 1U})
++    {
++        EXPECT_EQ(fallbackSpec.tPHYCA[dimm], fallbackSpec.tCK * 9.0);
++        EXPECT_EQ(fallbackSpec.tPHYRead[dimm], fallbackSpec.tCK * 11.0);
++        EXPECT_EQ(fallbackSpec.tPHYWrite[dimm], fallbackSpec.tCK * 7.0);
++    }
++
++    json_t timingJson = raw.memtimingspec;
++    timingJson["PHY_CA_Latency_PerDIMM"] = std::vector<uint64_t>{4, 2};
++    timingJson["PHY_Read_Latency_PerDIMM"] = std::vector<uint64_t>{10, 3};
++    timingJson["PHY_Write_Latency_PerDIMM"] = std::vector<uint64_t>{6, 2};
++    const auto parsedTiming =
++        timingJson.get<DRAMUtils::MemSpec::MemTimingSpecTypeDDR5>();
++    ASSERT_TRUE(parsedTiming.PHY_CA_Latency_PerDIMM.has_value());
++    ASSERT_TRUE(parsedTiming.PHY_Read_Latency_PerDIMM.has_value());
++    ASSERT_TRUE(parsedTiming.PHY_Write_Latency_PerDIMM.has_value());
++    EXPECT_EQ(parsedTiming.PHY_CA_Latency_PerDIMM,
++              (std::vector<uint64_t>{4, 2}));
++    EXPECT_EQ(parsedTiming.PHY_Read_Latency_PerDIMM,
++              (std::vector<uint64_t>{10, 3}));
++    EXPECT_EQ(parsedTiming.PHY_Write_Latency_PerDIMM,
++              (std::vector<uint64_t>{6, 2}));
++
++    json_t missingJson = timingJson;
++    missingJson.erase("PHY_Read_Latency_PerDIMM");
++    const auto parsedMissing =
++        missingJson.get<DRAMUtils::MemSpec::MemTimingSpecTypeDDR5>();
++    EXPECT_FALSE(parsedMissing.PHY_Read_Latency_PerDIMM.has_value());
 +}
 +
 +TEST(DDR5MemSpec, OnDieEccTimingFields)
@@ -6096,9 +6281,9 @@ index 0000000..2c31288
 +    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
 +    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
 +
-+    EXPECT_EQ(checker.getPhyCommandDelay(), memSpec.tCK * 5.0);
-+    EXPECT_EQ(checker.getPhyReadDelay(), memSpec.tCK * 8.0);
-+    EXPECT_EQ(checker.getPhyWriteDelay(), memSpec.tCK * 4.0);
++    EXPECT_EQ(checker.getPhyCommandDelay(0), memSpec.tCK * 5.0);
++    EXPECT_EQ(checker.getPhyReadDelay(0), memSpec.tCK * 8.0);
++    EXPECT_EQ(checker.getPhyWriteDelay(0), memSpec.tCK * 4.0);
 +
 +    tlm::tlm_generic_payload payload;
 +    setPayloadBank(payload, 0);
@@ -6165,8 +6350,8 @@ index 0000000..2c31288
 +    const sc_time dramConstraint =
 +        (((memSpec.tRL + tBurst) + memSpec.tCK) - memSpec.tWL) + memSpec.tWPRE;
 +    const sc_time hostConstraint =
-+        memSpec.tRL + memSpec.tPHYRead + tBurst + memSpec.tRPST - memSpec.tWL +
-+        memSpec.tPHYWrite + memSpec.tWPRE;
++        memSpec.tRL + memSpec.tPHYRead[0] + tBurst + memSpec.tRPST - memSpec.tWL +
++        memSpec.tPHYWrite[0] + memSpec.tWPRE;
 +    ASSERT_GT(hostConstraint, dramConstraint);
 +
 +    tlm::tlm_generic_payload payload;
@@ -6175,6 +6360,90 @@ index 0000000..2c31288
 +    checker.insert(DRAMSys::Command::RD, payload, 0);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, payload, 0),
 +              hostConstraint);
++}
++
++TEST(DDR5Checker, PerDimmPhyReadSkewChecksSameDirectionWindows)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto tuned = raw;
++    tuned.memarchitecturespec.nbrOfRanks = 2;
++    tuned.memarchitecturespec.nbrOfDIMMRanks = 1;
++    tuned.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++    tuned.memarchitecturespec.nbrOfPhysicalRanks = 2;
++    tuned.memarchitecturespec.nbrOfLogicalRanks = 2;
++    tuned.memarchitecturespec.dimmType = "RDIMM";
++    tuned.memtimingspec.RCD_LatencyAdder = {0, 0};
++    tuned.memtimingspec.PHY_CA_Latency = 0;
++    tuned.memtimingspec.PHY_Read_Latency = 0;
++    tuned.memtimingspec.PHY_Write_Latency = 0;
++    tuned.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{10, 0};
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    const sc_time crossRankDelay = memSpec.tCK * 8.0 + memSpec.tRTRS;
++    const auto firstWindow =
++        memSpec.getHostDataStrobeInterval(DRAMSys::Command::RD, 0);
++    const auto secondWindow =
++        memSpec.getHostDataStrobeInterval(DRAMSys::Command::RD, 1);
++    const sc_time expectedHost = firstWindow.end - secondWindow.start;
++    ASSERT_GT(expectedHost, crossRankDelay);
++
++    tlm::tlm_generic_payload dimm0Rank0;
++    setPayloadRankBank(dimm0Rank0, 0, 0);
++    tlm::tlm_generic_payload dimm1Rank0;
++    setPayloadRankBank(dimm1Rank0, 1, 0);
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    checker.insert(DRAMSys::Command::RD, dimm0Rank0, 0);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, dimm1Rank0, 0),
++              expectedHost);
++
++    tuned.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{10, 10};
++    DRAMSys::MemSpecDDR5 equalSpec(tuned);
++    const DRAMSys::McConfig equalMcConfig(defaultMcConfig(), equalSpec.tCK);
++    DRAMSys::CheckerDDR5 equalChecker(equalSpec, equalMcConfig);
++    equalChecker.insert(DRAMSys::Command::RD, dimm0Rank0, 0);
++    EXPECT_EQ(equalChecker.timeToSatisfyConstraints(DRAMSys::Command::RD, dimm1Rank0, 0),
++              crossRankDelay);
++}
++
++TEST(DDR5Checker, PerDimmPhyWriteSkewChecksSameDirectionWindows)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto tuned = raw;
++    tuned.memarchitecturespec.nbrOfRanks = 2;
++    tuned.memarchitecturespec.nbrOfDIMMRanks = 1;
++    tuned.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++    tuned.memarchitecturespec.nbrOfPhysicalRanks = 2;
++    tuned.memarchitecturespec.nbrOfLogicalRanks = 2;
++    tuned.memarchitecturespec.dimmType = "RDIMM";
++    tuned.memtimingspec.RCD_LatencyAdder = {0, 0};
++    tuned.memtimingspec.PHY_CA_Latency = 0;
++    tuned.memtimingspec.PHY_Read_Latency = 0;
++    tuned.memtimingspec.PHY_Write_Latency = 0;
++    tuned.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{0, 10};
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    const sc_time crossRankDelay = memSpec.tCK * 8.0 + memSpec.tRTRS;
++    const auto firstWindow =
++        memSpec.getHostDataStrobeInterval(DRAMSys::Command::WR, 0);
++    const auto secondWindow =
++        memSpec.getHostDataStrobeInterval(DRAMSys::Command::WR, 1);
++    const sc_time expectedHost = firstWindow.end - secondWindow.start;
++    ASSERT_GT(expectedHost, crossRankDelay);
++
++    tlm::tlm_generic_payload dimm0Rank0;
++    setPayloadRankBank(dimm0Rank0, 0, 0);
++    tlm::tlm_generic_payload dimm1Rank0;
++    setPayloadRankBank(dimm1Rank0, 1, 0);
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    checker.insert(DRAMSys::Command::WR, dimm0Rank0, 0);
++    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, dimm1Rank0, 0),
++              expectedHost);
 +}
 +
 +TEST(DDR5Checker, ModuleWriteDieLimitAcrossSubchannels)
@@ -6444,6 +6713,49 @@ index 0000000..2c31288
 +    DRAMSys::MemSpecDDR5 memSpec(tuned);
 +    EXPECT_DEATH(constructChecker(memSpec, defaultMcConfig()),
 +                 "PHY_Write_Latency requires write data to launch before the write command");
++}
++
++TEST_F(DDR5DeathTest, InvalidPerDimmPhyConfigStops)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto makeTwoDimm = [&]()
++    {
++        auto tuned = raw;
++        tuned.memarchitecturespec.nbrOfRanks = 2;
++        tuned.memarchitecturespec.nbrOfDIMMRanks = 1;
++        tuned.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++        tuned.memarchitecturespec.nbrOfPhysicalRanks = 2;
++        tuned.memarchitecturespec.nbrOfLogicalRanks = 2;
++        tuned.memarchitecturespec.dimmType = "RDIMM";
++        tuned.memtimingspec.RCD_LatencyAdder = {0, 0};
++        return tuned;
++    };
++
++    auto ca = makeTwoDimm();
++    ca.memtimingspec.PHY_CA_Latency_PerDIMM = std::vector<uint64_t>{1};
++    EXPECT_DEATH(constructMemSpec(ca),
++                 "PHY_CA_Latency_PerDIMM must have one entry per DIMM");
++
++    auto read = makeTwoDimm();
++    read.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{1, 2, 3};
++    EXPECT_DEATH(constructMemSpec(read),
++                 "PHY_Read_Latency_PerDIMM must have one entry per DIMM");
++
++    auto write = makeTwoDimm();
++    write.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{};
++    EXPECT_DEATH(constructMemSpec(write),
++                 "PHY_Write_Latency_PerDIMM must have one entry per DIMM");
++
++    auto launch = makeTwoDimm();
++    launch.memtimingspec.PHY_CA_Latency_PerDIMM = std::vector<uint64_t>{4, 0};
++    launch.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{0, 43};
++    DRAMSys::MemSpecDDR5 launchSpec(launch);
++    EXPECT_DEATH(
++        constructChecker(launchSpec, defaultMcConfig()),
++        "PHY_Write_Latency requires write data to launch before the write command");
 +}
 +
 +TEST_F(DDR5DeathTest, ModeCommandsRequireAllBanksIdle)
@@ -8026,7 +8338,7 @@ index 0000000..2c31288
 +    std::filesystem::remove(databasePath);
 +
 +    const sc_time expectedReadDelay =
-+        memSpec.tRL + memSpec.tRDDQS + memSpec.tDBReadLatency + memSpec.tPHYRead +
++        memSpec.tRL + memSpec.tRDDQS + memSpec.tDBReadLatency + memSpec.tPHYRead[0] +
 +        memSpec.tCK * 8.0 + memSpec.tRPST;
 +    const sc_time expectedWriteDelay =
 +        memSpec.tWL + memSpec.tDBWriteLatency + memSpec.tCK * 8.0 + memSpec.tWPST;
@@ -8123,9 +8435,12 @@ index 0000000..2c31288
 +    raw.memtimingspec.RCD_LatencyAdder = {2, 0};
 +    raw.memtimingspec.DB_ReadLatency = 4;
 +    raw.memtimingspec.DB_WriteLatency = 2;
-+    raw.memtimingspec.PHY_CA_Latency = 4;
-+    raw.memtimingspec.PHY_Read_Latency = 10;
-+    raw.memtimingspec.PHY_Write_Latency = 6;
++    raw.memtimingspec.PHY_CA_Latency = 0;
++    raw.memtimingspec.PHY_Read_Latency = 0;
++    raw.memtimingspec.PHY_Write_Latency = 0;
++    raw.memtimingspec.PHY_CA_Latency_PerDIMM = std::vector<uint64_t>{4, 1};
++    raw.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{10, 3};
++    raw.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{6, 2};
 +    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::NoRefresh;
 +    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::NoPowerDown;
 +    config.mcconfig.RefreshManagement = false;
@@ -8202,18 +8517,25 @@ index 0000000..2c31288
 +    std::filesystem::remove(databasePath);
 +
 +    const sc_time tBurst = memSpec.tCK * 8.0;
-+    const sc_time expectedReadResponse = memSpec.tRL + memSpec.tRDDQS +
-+                                         memSpec.tDBReadLatency + memSpec.tPHYRead + tBurst +
-+                                         memSpec.tRPST;
++    const sc_time expectedReadBase = memSpec.tRL + memSpec.tRDDQS +
++                                     memSpec.tDBReadLatency + tBurst + memSpec.tRPST;
 +    const sc_time expectedWriteResponse =
 +        memSpec.tWL + memSpec.tDBWriteLatency + tBurst + memSpec.tWPST;
 +    auto checkResponses = [&](const std::vector<CommandTiming>& rows,
-+                              const sc_time& expected)
++                              const sc_time& base,
++                              bool addReadPhyDelay)
 +    {
 +        std::vector<int> ranks;
 +        for (const auto& row : rows)
 +        {
 +            ranks.push_back(row.rank);
++            sc_time expected = base;
++            if (addReadPhyDelay)
++            {
++                const std::size_t dimm =
++                    static_cast<std::size_t>(row.rank) / memSpec.ranksPerDIMM;
++                expected += memSpec.tPHYRead[dimm];
++            }
 +            EXPECT_EQ(row.delta, static_cast<long long>(expected.value()))
 +                << "rank " << row.rank;
 +        }
@@ -8221,17 +8543,18 @@ index 0000000..2c31288
 +        ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
 +        EXPECT_EQ(ranks, (std::vector<int>{0, 1}));
 +    };
-+    checkResponses(readResponses, expectedReadResponse);
-+    checkResponses(writeResponses, expectedWriteResponse);
++    checkResponses(readResponses, expectedReadBase, true);
++    checkResponses(writeResponses, expectedWriteResponse, false);
 +
 +    ASSERT_EQ(actArrivals.size(), 2U);
 +    for (const auto& row : actArrivals)
 +    {
 +        ASSERT_GE(row.rank, 0);
 +        ASSERT_LT(row.rank, 2);
++        const std::size_t dimm =
++            static_cast<std::size_t>(row.rank) / memSpec.ranksPerDIMM;
 +        const sc_time expectedArrival =
-+            mcConfig.thinkDelayFw + memSpec.tPHYCA +
-+            memSpec.tRCDLatency[static_cast<std::size_t>(row.rank)];
++            mcConfig.thinkDelayFw + memSpec.tPHYCA[dimm] + memSpec.tRCDLatency[dimm];
 +        EXPECT_EQ(row.delta, static_cast<long long>(expectedArrival.value()))
 +            << "rank " << row.rank;
 +    }

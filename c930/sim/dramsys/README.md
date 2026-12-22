@@ -158,13 +158,18 @@ on-die ECC, or PHY timing fields. The patch adds
 fetch step. It adds `CSL`, `DLLK`, `MRR`, `MRR_p`, `MRW`, `MRD`, `DFE`,
 `MPC_Delay`, `MPC_CS`, `VrefCA_Delay`, `VrefCS_Delay`, `ZQCAL`, `ZQLAT`,
 `RCD_LatencyAdder`, `DB_ReadLatency`, `DB_WriteLatency`, `ECSc`, `ECSint`,
-`PHY_CA_Latency`, `PHY_Read_Latency`, and `PHY_Write_Latency`
+`PHY_CA_Latency`, `PHY_Read_Latency`, and `PHY_Write_Latency`, plus optional
+`PHY_CA_Latency_PerDIMM`, `PHY_Read_Latency_PerDIMM`, and
+`PHY_Write_Latency_PerDIMM` lists,
 to the fetched DRAMUtils `MemSpecDDR5` timing spec, and `dimmType`,
 `nbrOfDIMMsPerChannel`, `RCD_CAMode`, `maxWriteDiesPerChannel`,
 `maxRefreshDiesPerChannel`, `maxWriteDiesPerDIMM`, and
 `maxRefreshDiesPerDIMM` to the architecture spec. It also splits the timing
 spec JSON field list so it stays under the preprocessor argument limit. DDR5
-memory spec files must set all of these fields. The provided DDR5 config uses
+memory spec files must set all required fields above. The three `*_PerDIMM`
+lists are optional: when present, each list must have one entry per DIMM and
+overrides the matching scalar value for that timing; when absent, the scalar
+value applies to every DIMM. The provided DDR5 config uses
 `CSL = 24`, `DLLK = 1536`, `MRR = 34`, `MRR_p = 8`, `MRW = 12`, `MRD = 34`,
 `DFE = 192`, `MPC_Delay = 34`, `MPC_CS = 4`, `VrefCA_Delay = 34`,
 `VrefCS_Delay = 34`, `ZQCAL = 2400`, `ZQLAT = 72`, `RCD_LatencyAdder = [0]`,
@@ -255,12 +260,13 @@ bridge and SoC smoke tests still use DDR4.
     across DIMMs; QCA command-bus timing is tracked per DIMM.
   - `RCD_LatencyAdder` has one 0 to 4 nCK value per DIMM. The checker treats
     command timestamps as host time and delivers commands to DRAM at host time
-    plus the target DIMM's RCD latency adder. It tracks host command-bus timing
-    and per-DIMM QCA command-bus timing separately, and converts DRAM-side
-    bank, group, rank, MPC, and mode constraints back to host time by
-    subtracting the target DIMM's RCD latency adder. Same-DIMM timing spacing
-    stays unchanged; commands to a DIMM with a smaller adder must wait until
-    the DRAM-side constraint from a DIMM with a larger adder is met.
+    plus the target DIMM's RCD latency adder and `PHY_CA_Latency`. It tracks
+    host command-bus timing and per-DIMM QCA command-bus timing separately, and
+    converts DRAM-side bank, group, rank, MPC, and mode constraints back to
+    host time by subtracting the target DIMM's RCD latency adder and
+    `PHY_CA_Latency`. Same-DIMM timing spacing stays unchanged; commands to a
+    DIMM with a smaller delay must wait until the DRAM-side constraint from a
+    DIMM with a larger delay is met.
   - UDIMM requires zero RCD latency adders and `RCD_CAMode = "DDR"`. UDIMM
     and RDIMM must not set `DB_ReadLatency` or `DB_WriteLatency`; LRDIMM may
     set both. An LRDIMM data buffer delay shifts the host-visible read/write
@@ -276,26 +282,32 @@ bridge and SoC smoke tests still use DDR4.
     subchannels.
 - Command-level DDR5 PHY timing:
   - `PHY_CA_Latency`, `PHY_Read_Latency`, and `PHY_Write_Latency` are fixed
-    delays in nCK. They default to 0. `McConfig` `PhyDelayFw` and `PhyDelayBw`
-    must stay 0 for DDR5; a nonzero value stops at startup.
-  - The checker treats command timestamps as host time and reaches the DRAM at
-    host time plus `PHY_CA_Latency` and the target DIMM RCD latency. Command
-    spacing stays unchanged because the PHY command delay is common to the
-    channel. ECS deadlines and module die limits use the same DRAM time.
-  - `MemSpecDDR5::getHostDataStrobeInterval` returns the host-visible read and
-    write burst window. It includes PHY delays, RCD latency, data buffer
-    latency, `tRDDQS`, and read/write DQS preamble and postamble (`tRPRE`,
-    `tRPST`, `tWPRE`, `tWPST`). `getIntervalOnDataStrobe` keeps the DRAM-side
-    data interval.
-  - The controller uses the host intervals and the per-DIMM RCD latency for
-    command transport and response timing. Read completion includes
-    `PHY_Read_Latency`; write completion also includes `PHY_Write_Latency`
+    delays in nCK. They default to 0. The optional per-DIMM lists
+    `PHY_CA_Latency_PerDIMM`, `PHY_Read_Latency_PerDIMM`, and
+    `PHY_Write_Latency_PerDIMM` override them per DIMM; a list with the wrong
+    number of entries stops at startup. `McConfig` `PhyDelayFw` and
+    `PhyDelayBw` must stay 0 for DDR5; a nonzero value stops at startup.
+  - The checker treats command timestamps as host time and reaches each DIMM's
+    DRAM at host time plus that DIMM's `PHY_CA_Latency` and RCD latency.
+    DRAM-side spacing is preserved; with per-DIMM CA skew, host command spacing
+    shifts to keep the same DRAM arrival spacing. ECS deadlines and module die
+    limits use the same per-DIMM DRAM time.
+  - `MemSpecDDR5::getHostDataStrobeInterval(command, dimm)` returns the
+    host-visible read and write burst window for that DIMM. It includes the
+    DIMM's PHY delays, RCD latency, data buffer latency, `tRDDQS`, and
+    read/write DQS preamble and postamble (`tRPRE`, `tRPST`, `tWPRE`, `tWPST`).
+    `getIntervalOnDataStrobe` keeps the DRAM-side data interval.
+  - The controller uses the per-DIMM host intervals and RCD latency for command
+    transport and response timing. Read completion includes the DIMM's
+    `PHY_Read_Latency`; write completion also includes its `PHY_Write_Latency`
     after the host write window so the data reaches the DRAM first. The `Phy`
     TLM module stays a transport and channel mapper.
-  - The checker records host-side read and write windows and delays a command
-    when opposite-direction windows would overlap, even when the DRAM-side
-    checks pass. This check runs when `PHY_Read_Latency` or `PHY_Write_Latency`
-    is nonzero; zero PHY data latency keeps the existing timing constraints.
+  - The checker records all host-side read and write windows on a channel and
+    delays a command when its window would overlap any earlier window in either
+    direction, even when the DRAM-side checks pass. This check runs when any
+    DIMM has a nonzero `PHY_Read_Latency` or `PHY_Write_Latency`; zero PHY data
+    latency keeps the existing timing constraints. Per-DIMM read or write skew
+    can make same-direction windows overlap, so those windows are checked too.
     A `PHY_Write_Latency` that would make write data leave before the write
     command stops with an error.
 
