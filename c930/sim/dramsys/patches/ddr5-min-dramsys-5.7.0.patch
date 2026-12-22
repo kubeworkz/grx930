@@ -3663,19 +3663,35 @@ index a74b4b3..5249f29 100644
  
          if (newTimestamp < lastTimestamp)
 diff --git a/src/DRAMSys/controller/cmdmux/CmdMuxStrict.cpp b/src/DRAMSys/controller/cmdmux/CmdMuxStrict.cpp
-index e50fbf3..3b21886 100644
+index e50fbf3..ee30d18 100644
 --- a/src/DRAMSys/controller/cmdmux/CmdMuxStrict.cpp
 +++ b/src/DRAMSys/controller/cmdmux/CmdMuxStrict.cpp
-@@ -58,7 +58,7 @@ std::optional<ReadyCommand> CmdMuxStrict::selectCommand(const ReadyCommands& rea
-         if (it->command.isCasCommand() && newPayloadID != nextPayloadID)
+@@ -55,11 +55,12 @@ std::optional<ReadyCommand> CmdMuxStrict::selectCommand(const ReadyCommands& rea
+ 
+     for (auto it = readyCommands.cbegin(); it != readyCommands.cend(); it++)
+     {
+-        if (it->command.isCasCommand() && newPayloadID != nextPayloadID)
++        newPayloadID = ControllerExtension::getChannelPayloadID(*it->trans);
++        if ((it->command.isCasCommand() || it->command == Command::MRR) &&
++            newPayloadID != nextPayloadID)
              continue;
  
 -        newTimestamp = it->readyTime + memSpec.getCommandLength(it->command);
+-        newPayloadID = ControllerExtension::getChannelPayloadID(*it->trans);
 +        newTimestamp = it->readyTime + memSpec.getHostCommandLength(it->command);
-         newPayloadID = ControllerExtension::getChannelPayloadID(*it->trans);
  
          if (newTimestamp < lastTimestamp)
-@@ -113,7 +113,7 @@ CmdMuxStrictRasCas::selectCommand(const ReadyCommands& readyCommands) const
+         {
+@@ -82,7 +83,7 @@ std::optional<ReadyCommand> CmdMuxStrict::selectCommand(const ReadyCommands& rea
+ 
+ void CmdMuxStrict::update(Command command)
+ {
+-    if (command.isCasCommand())
++    if (command.isCasCommand() || command == Command::MRR)
+         nextPayloadID++;
+ }
+ 
+@@ -113,7 +114,7 @@ CmdMuxStrictRasCas::selectCommand(const ReadyCommands& readyCommands) const
  
      for (auto it = readyRasCommands.cbegin(); it != readyRasCommands.cend(); it++)
      {
@@ -3684,6 +3700,15 @@ index e50fbf3..3b21886 100644
          newPayloadID = ControllerExtension::getChannelPayloadID(*it->trans);
  
          if (newTimestamp < lastTimestamp)
+@@ -180,7 +181,7 @@ CmdMuxStrictRasCas::selectCommand(const ReadyCommands& readyCommands) const
+ 
+ void CmdMuxStrictRasCas::update(Command command)
+ {
+-    if (command.isCasCommand())
++    if (command.isCasCommand() || command == Command::MRR)
+         nextPayloadID++;
+ }
+ 
 diff --git a/src/DRAMSys/power/DRAMPowerAdapter.cpp b/src/DRAMSys/power/DRAMPowerAdapter.cpp
 index 07d4ceb..5751cc5 100644
 --- a/src/DRAMSys/power/DRAMPowerAdapter.cpp
@@ -5539,10 +5564,10 @@ index 0000000..0d717fc
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..94e0b12
+index 0000000..2c55e50
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,4147 @@
+@@ -0,0 +1,4233 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -9684,6 +9709,92 @@ index 0000000..94e0b12
 +        EXPECT_EQ(response.first, 0);
 +        EXPECT_EQ(response.second, static_cast<long long>(expectedDelay.value()));
 +    }
++
++    sqlite3_close(db);
++    std::filesystem::remove(databasePath);
++}
++
++TEST_F(DDR5SimulationTest, ControllerModeRegisterReadStrictCmdMux)
++{
++    using sc_core::SC_NS;
++    using sc_core::SC_US;
++    using sc_core::sc_time;
++
++    constexpr const char* databasePath = "ddr5-mrr-strict.tdb";
++    std::filesystem::remove(databasePath);
++
++    DRAMSys::Config::Configuration config = DRAMSys::Config::from_path("ddr5/config.json");
++    config.mcconfig.CmdMux = DRAMSys::Config::CmdMuxType::Strict;
++    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::NoRefresh;
++    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::NoPowerDown;
++    config.mcconfig.RefreshManagement = false;
++    config.simconfig.DatabaseRecording = true;
++    config.simconfig.PowerAnalysis = false;
++    config.simulationid = "ddr5-mrr-strict";
++
++    const sc_time limit(2, SC_US);
++    {
++        DRAMSys::DRAMSys dramsys("DDR5MrrStrictSimulation", config);
++        DRAMSys::PhysicalStorage storage(dramsys.memorySize());
++        dramsys.setBackingStore(storage.data());
++        DRAMSys::MemoryManager memoryManager(true);
++        Ddr5SequenceInitiator initiator("initiator", memoryManager);
++        initiator.iSocket.bind(dramsys.tSocket);
++
++        Ddr5InitiatorRequest mrr;
++        mrr.startTime = sc_time(0, SC_NS);
++        mrr.modeRegisterRead = true;
++        mrr.modeRegister = 0;
++        initiator.append(mrr);
++
++        Ddr5InitiatorRequest read;
++        read.startTime = sc_time(500, SC_NS);
++        initiator.append(read);
++
++        sc_core::sc_start(limit);
++        EXPECT_TRUE(initiator.completed);
++        EXPECT_TRUE(initiator.allOk);
++        EXPECT_EQ(initiator.responseTimes.size(), 2U);
++        EXPECT_LT(sc_core::sc_time_stamp(), limit);
++    }
++
++    sqlite3* db = nullptr;
++    ASSERT_EQ(sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
++    auto query = [&](const std::string& sql)
++    {
++        std::vector<std::pair<int, long long>> rows;
++        sqlite3_stmt* statement = nullptr;
++        EXPECT_EQ(sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr), SQLITE_OK);
++        while (statement != nullptr && sqlite3_step(statement) == SQLITE_ROW)
++        {
++            rows.emplace_back(sqlite3_column_int(statement, 0),
++                              sqlite3_column_int64(statement, 1));
++        }
++        sqlite3_finalize(statement);
++        return rows;
++    };
++
++    const auto mrrCount = query(
++        "SELECT COUNT(*), 0 FROM command_strobes cs "
++        "JOIN commands c ON c.id = cs.command_id WHERE c.name = 'MRR'");
++    ASSERT_EQ(mrrCount.size(), 1U);
++    EXPECT_EQ(mrrCount[0].first, 1);
++
++    const auto readCount = query(
++        "SELECT COUNT(*), 0 FROM command_strobes cs "
++        "JOIN commands c ON c.id = cs.command_id WHERE c.name = 'RD'");
++    ASSERT_EQ(readCount.size(), 1U);
++    EXPECT_EQ(readCount[0].first, 1);
++
++    const auto ordered = query(
++        "SELECT COUNT(*), 0 FROM command_strobes mrr_cs "
++        "JOIN commands mrr_cmd ON mrr_cmd.id = mrr_cs.command_id "
++        "JOIN command_strobes rd_cs ON rd_cs.id != mrr_cs.id "
++        "JOIN commands rd_cmd ON rd_cmd.id = rd_cs.command_id "
++        "WHERE mrr_cmd.name = 'MRR' AND rd_cmd.name = 'RD' "
++        "AND mrr_cs.begin < rd_cs.begin");
++    ASSERT_EQ(ordered.size(), 1U);
++    EXPECT_EQ(ordered[0].first, 1);
 +
 +    sqlite3_close(db);
 +    std::filesystem::remove(databasePath);

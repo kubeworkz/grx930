@@ -256,7 +256,8 @@ bridge and SoC smoke tests still use DDR4.
   `PHY_Read_Latency`, the burst, and `tRPST`. MRR returns a read response for
   timing only; mode-register contents are not modeled. The blocking
   `b_transport` path also forwards MRR through the PHY and adds the same read
-  PHY delays as a normal read.
+  PHY delays as a normal read. The strict command muxes count MRR as an ordered
+  payload, so a later read does not stall under `CmdMux: Strict`.
 - Other memory checkers reject the DDR5 mode commands and Vref commands.
   The controller issues `MRR` for host MRR requests and does not issue `MRW`,
   `MPC`, `VREFCA`, or `VREFCS`.
@@ -388,8 +389,9 @@ above.
   `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, and `PHY_Write_Latency = 6`.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
-  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, controller MRR handling, and
-  their tests (including a two-rank config and address map), enables
+  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, controller MRR handling and
+  strict command mux MRR ordering, and their tests (including a two-rank config
+  and address map), enables
   `DDR5_SIM`, pins DRAMPower to a commit with the DDR5 `SREFEX` interface
   pattern fix, and adds a CMake patch
   script that adds the DDR5 timing fields, including on-die ECC and PHY timing
