@@ -33,10 +33,10 @@ index 8fc5662..044b1cc 100644
      FetchContent_MakeAvailable(DRAMPower)
 diff --git a/cmake/patches/ApplyDramutilsDdr5Timing.cmake b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
 new file mode 100644
-index 0000000..b60b693
+index 0000000..206a6ea
 --- /dev/null
 +++ b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,243 @@
 +# Adds the DDR5 self-refresh, mode-register/MPC, RCD, and DIMM fields to the fetched DRAMUtils header.
 +
 +if(NOT DEFINED DRAMUTILS_SOURCE_DIR)
@@ -262,6 +262,23 @@ index 0000000..b60b693
 +    message(FATAL_ERROR "Failed to add RCD/DIMM fields to ${header}")
 +endif()
 +
++string(FIND "${content}" "uint64_t ECSint;" has_ecc_fields)
++if(has_ecc_fields EQUAL -1)
++    string(REPLACE
++        "    uint64_t DB_WriteLatency;\n};"
++        "    uint64_t DB_WriteLatency;\n    uint64_t ECSc;\n    uint64_t ECSint;\n};"
++        content "${content}")
++    string(REPLACE
++        "                            DB_WriteLatency))"
++        "                            DB_WriteLatency,\n                            ECSc,\n                            ECSint))"
++        content "${content}")
++endif()
++
++string(FIND "${content}" "uint64_t ECSint;" ecc_field_pos)
++if(ecc_field_pos EQUAL -1)
++    message(FATAL_ERROR "Failed to add on-die ECC fields to ${header}")
++endif()
++
 +file(WRITE "${header}" "${content}")
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 5fad502..7f32b71 100644
@@ -339,10 +356,10 @@ index ec77666..34330e6 100644
  
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
 new file mode 100644
-index 0000000..37700d5
+index 0000000..e7fa9bc
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,379 @@
 +#include "MemSpecDDR5.h"
 +
 +#include <algorithm>
@@ -486,6 +503,8 @@ index 0000000..37700d5
 +    tVrefCS_Delay(tCK * memSpec.memtimingspec.VrefCS_Delay),
 +    tZQCAL(tCK * memSpec.memtimingspec.ZQCAL),
 +    tZQLAT(tCK * memSpec.memtimingspec.ZQLAT),
++    tECSc(tCK * static_cast<double>(memSpec.memtimingspec.ECSc)),
++    tECSint(tCK * static_cast<double>(memSpec.memtimingspec.ECSint)),
 +    dimmsPerChannel(memSpec.memarchitecturespec.nbrOfDIMMsPerChannel),
 +    ranksPerDIMM(memSpec.memarchitecturespec.nbrOfDIMMRanks),
 +    dimmType(parseDimmType(memSpec.memarchitecturespec.dimmType)),
@@ -529,6 +548,8 @@ index 0000000..37700d5
 +                        "Number of banks must be a nonzero multiple of the number of bank groups.");
 +    if (memSpec.memtimingspec.MPC_CS < 4 || memSpec.memtimingspec.MPC_CS > 8)
 +        SC_REPORT_FATAL("MemSpecDDR5", "MPC_CS must be between 3.5 and 8 nCK.");
++    if (memSpec.memtimingspec.ECSc == 0 || memSpec.memtimingspec.ECSint == 0)
++        SC_REPORT_FATAL("MemSpecDDR5", "ECSc and ECSint must be nonzero.");
 +    if (ranksPerDIMM == 0 || dimmsPerChannel == 0)
 +        SC_REPORT_FATAL("MemSpecDDR5",
 +                        "nbrOfDIMMRanks and nbrOfDIMMsPerChannel must be nonzero.");
@@ -666,7 +687,7 @@ index 0000000..37700d5
 +        return tMRD;
 +
 +    if (command == Command::MPC)
-+        return tMPC_Delay;
++        return (command.getOpcode() == Command::MPC_ECS) ? getEcsOperationTime() : tMPC_Delay;
 +
 +    if (command == Command::VREFCA)
 +        return tVrefCA_Delay;
@@ -706,6 +727,12 @@ index 0000000..37700d5
 +    return SC_ZERO_TIME;
 +}
 +
++sc_time MemSpecDDR5::getEcsOperationTime() const
++{
++    const sc_time internalSequence = tMPC_Delay + tRCD + tWL + tWR + tRP;
++    return std::max(tECSc, internalSequence);
++}
++
 +bool MemSpecDDR5::requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const
 +{
 +    return !allBytesEnabled(payload);
@@ -714,10 +741,10 @@ index 0000000..37700d5
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
 new file mode 100644
-index 0000000..d592518
+index 0000000..01fc6d5
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,127 @@
 +// Minimal DDR5 memory spec: all-bank and same-bank refresh, refresh management, and power-down.
 +
 +#ifndef MEMSPECDDR5_H
@@ -803,6 +830,8 @@ index 0000000..d592518
 +    const sc_core::sc_time tVrefCS_Delay;
 +    const sc_core::sc_time tZQCAL;
 +    const sc_core::sc_time tZQLAT;
++    const sc_core::sc_time tECSc;
++    const sc_core::sc_time tECSint;
 +
 +    const uint64_t dimmsPerChannel;
 +    const uint64_t ranksPerDIMM;
@@ -832,6 +861,7 @@ index 0000000..d592518
 +
 +    [[nodiscard]] bool requiresMaskedWrite(const tlm::tlm_generic_payload& payload) const override;
 +    [[nodiscard]] sc_core::sc_time getDataBufferDelay(Command command) const;
++    [[nodiscard]] sc_core::sc_time getEcsOperationTime() const;
 +
 +private:
 +    unsigned raaimt;
@@ -1101,10 +1131,10 @@ index bd7967e..b98d4ba 100644
      const size_t bankOffset = controllerID * memSpec.banksPerChannel;
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.cpp b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
 new file mode 100644
-index 0000000..0f8cf88
+index 0000000..aff5a3d
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,940 @@
 +#include "CheckerDDR5.h"
 +#include "DRAMSys/common/DebugManager.h"
 +
@@ -1130,6 +1160,19 @@ index 0000000..0f8cf88
 +{
 +    return std::any_of(kWriteCommands.begin(), kWriteCommands.end(),
 +                       [&](Command write) { return write == command; });
++}
++
++bool requiresRmwWrite(Command command, uint64_t bitWidth)
++{
++    if (bitWidth == 4)
++        return isWriteCommand(command);
++    return command == Command::MWR || command == Command::MWRA;
++}
++
++bool isEcsTrigger(Command command)
++{
++    return command == Command::REFAB || command == Command::SREFEN ||
++           (command == Command::MPC && command.getOpcode() == Command::MPC_ECS);
 +}
 +
 +enum class MpcTarget : std::size_t
@@ -1230,6 +1273,18 @@ index 0000000..0f8cf88
 +        memSpec.numberOfChannels * memSpec.ranksPerChannel, SC_ZERO_TIME);
 +    nextNonTrainingMrr = RankVector<sc_time>(
 +        memSpec.numberOfChannels * memSpec.ranksPerChannel, SC_ZERO_TIME);
++    ecsDeadlines = RankVector<sc_time>(
++        memSpec.numberOfChannels * memSpec.ranksPerChannel, SC_ZERO_TIME);
++    for (std::size_t channel = 0; channel < memSpec.numberOfChannels; ++channel)
++    {
++        for (std::size_t rankRelative = 0; rankRelative < memSpec.ranksPerChannel;
++             ++rankRelative)
++        {
++            const std::size_t dimmRelative = rankRelative / memSpec.ranksPerDIMM;
++            ecsDeadlines[Rank(channel * memSpec.ranksPerChannel + rankRelative)] =
++                memSpec.tRCDLatency[dimmRelative] + memSpec.tECSint;
++        }
++    }
 +    bankActive.assign(memSpec.numberOfChannels * memSpec.banksPerChannel, false);
 +    last4ActivatesOnRank =
 +        RankVector<std::queue<sc_time>>(memSpec.numberOfChannels * memSpec.ranksPerChannel);
@@ -1258,6 +1313,20 @@ index 0000000..0f8cf88
 +sc_time CheckerDDR5::getDataBufferDelay(Command command) const
 +{
 +    return memSpec.getDataBufferDelay(command);
++}
++
++void CheckerDDR5::validateEcsInterval(Command command,
++                                      Rank rank,
++                                      const sc_time& currentTime) const
++{
++    if (currentTime > ecsDeadlines[rank])
++    {
++        SC_REPORT_FATAL(
++            "CheckerDDR5",
++            ("ECS interval tECSint exceeded before command " + command.toString() +
++             "; issue REFAB, SREFEN, or MPC_ECS in time.")
++                .c_str());
++    }
 +}
 +
 +sc_time CheckerDDR5::applyModuleDieLimits(Command command,
@@ -1399,6 +1468,7 @@ index 0000000..0f8cf88
 +    const std::size_t dimmBusIndex =
 +        static_cast<std::size_t>(controllerID) * memSpec.dimmsPerChannel + dimmRelative;
 +    const sc_time rcdDelay = memSpec.tRCDLatency[dimmRelative];
++    validateEcsInterval(command, rank, sc_time_stamp() + rcdDelay);
 +
 +    sc_time earliestDramConstraint = SC_ZERO_TIME;
 +    if (command.isGroupCommand())
@@ -1500,6 +1570,9 @@ index 0000000..0f8cf88
 +
 +    const sc_time hostTime = sc_time_stamp();
 +    const sc_time currentTime = hostTime + memSpec.tRCDLatency[dimmRelative];
++    validateEcsInterval(command, rankAbsolute, currentTime);
++    if (isEcsTrigger(command))
++        ecsDeadlines[rankAbsolute] = currentTime + memSpec.tECSint;
 +
 +    auto constrainBank = [&](Command next, const sc_time& delay)
 +    {
@@ -1658,10 +1731,10 @@ index 0000000..0f8cf88
 +    case Command::MWR:
 +    {
 +        constrainBank(Command::PREPB, tWRPRE);
-+        constrainBank(Command::WR, memSpec.tCCD_L_WR2);
-+        constrainBank(Command::WRA, memSpec.tCCD_L_WR2);
-+        constrainBank(Command::MWR, memSpec.tCCD_L_WR);
-+        constrainBank(Command::MWRA, memSpec.tCCD_L_WR);
++        for (const Command next : kWriteCommands)
++            constrainBank(next,
++                          requiresRmwWrite(next, memSpec.bitWidth) ? memSpec.tCCD_L_WR
++                                                                   : memSpec.tCCD_L_WR2);
 +        constrainBank(Command::RD, tWRRD_L);
 +        constrainBank(Command::RDA, std::max(tWRRD_L, tWRPRE - memSpec.tRTP));
 +        constrainOtherBanksInBankGroup(Command::WR, memSpec.tCCD_M_WR);
@@ -1697,10 +1770,10 @@ index 0000000..0f8cf88
 +        constrainBank(Command::ACT, tWRAACT);
 +        constrainSameBankGroup(Command::REFSB, tWRAACT);
 +        constrainSameBankGroup(Command::RFMSB, tWRAACT);
-+        constrainBank(Command::WR, memSpec.tCCD_L_WR2);
-+        constrainBank(Command::WRA, memSpec.tCCD_L_WR2);
-+        constrainBank(Command::MWR, memSpec.tCCD_L_WR);
-+        constrainBank(Command::MWRA, memSpec.tCCD_L_WR);
++        for (const Command next : kWriteCommands)
++            constrainBank(next,
++                          requiresRmwWrite(next, memSpec.bitWidth) ? memSpec.tCCD_L_WR
++                                                                   : memSpec.tCCD_L_WR2);
 +        constrainOtherBanksInBankGroup(Command::WR, memSpec.tCCD_M_WR);
 +        constrainOtherBanksInBankGroup(Command::WRA, memSpec.tCCD_M_WR);
 +        constrainOtherBanksInBankGroup(Command::MWR, memSpec.tCCD_M_WR);
@@ -1938,6 +2011,12 @@ index 0000000..0f8cf88
 +        break;
 +
 +    case Command::MPC:
++    {
++        if (command.getOpcode() == Command::MPC_ECS)
++        {
++            constrainAllSupportedCommands(memSpec.getEcsOperationTime());
++            break;
++        }
 +        constrainAllSupportedCommands(memSpec.tMPC_Delay);
 +        if (command.getOpcode() == Command::MPC_ZQCST)
 +        {
@@ -1948,6 +2027,7 @@ index 0000000..0f8cf88
 +        else if (command.getOpcode() == Command::MPC_ZQCLH)
 +            constrainAllSupportedCommands(memSpec.tZQLAT);
 +        break;
++    }
 +
 +    case Command::VREFCA:
 +        constrainAllSupportedCommands(memSpec.tVrefCA_Delay);
@@ -1997,10 +2077,10 @@ index 0000000..0f8cf88
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
 new file mode 100644
-index 0000000..737ae11
+index 0000000..75e5194
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,93 @@
 +// Minimal DDR5 timing checker: all-bank and same-bank refresh, refresh management, power-down.
 +
 +#ifndef CHECKERDDR5_H
@@ -2061,6 +2141,7 @@ index 0000000..737ae11
 +    std::array<RankVector<sc_core::sc_time>, kMpcTargetCount> nextMpcByTarget;
 +    RankVector<sc_core::sc_time> nextTrainingMrr;
 +    RankVector<sc_core::sc_time> nextNonTrainingMrr;
++    RankVector<sc_core::sc_time> ecsDeadlines;
 +    std::vector<bool> bankActive;
 +
 +    RankVector<std::queue<sc_core::sc_time>> last4ActivatesOnRank;
@@ -2077,6 +2158,10 @@ index 0000000..737ae11
 +        bool refresh;
 +    };
 +    std::vector<ModuleActivity> moduleActivities;
++
++    void validateEcsInterval(Command command,
++                             Rank rank,
++                             const sc_core::sc_time& currentTime) const;
 +
 +    [[nodiscard]] sc_core::sc_time
 +    applyModuleDieLimits(Command command,
@@ -2382,10 +2467,10 @@ index df8cecf..9fc8d6d 100644
  gtest_discover_tests(tests_dramsys
 diff --git a/tests/ddr5/config-2rank.json b/tests/ddr5/config-2rank.json
 new file mode 100644
-index 0000000..11ff050
+index 0000000..b60169f
 --- /dev/null
 +++ b/tests/ddr5/config-2rank.json
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,240 @@
 +{
 +    "simulation": {
 +        "addressmapping": {
@@ -2579,7 +2664,9 @@ index 0000000..11ff050
 +                "ZQLAT": 72,
 +                "RCD_LatencyAdder": [0],
 +                "DB_ReadLatency": 0,
-+                "DB_WriteLatency": 0
++                "DB_WriteLatency": 0,
++                "ECSc": 264,
++                "ECSint": 1545600
 +            },
 +            "bankwisespec": {
 +                "factRho": 1.0
@@ -2626,10 +2713,10 @@ index 0000000..11ff050
 +}
 diff --git a/tests/ddr5/config.json b/tests/ddr5/config.json
 new file mode 100644
-index 0000000..ae2134b
+index 0000000..fd59aec
 --- /dev/null
 +++ b/tests/ddr5/config.json
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,237 @@
 +{
 +    "simulation": {
 +        "addressmapping": {
@@ -2820,7 +2907,9 @@ index 0000000..ae2134b
 +                "ZQLAT": 72,
 +                "RCD_LatencyAdder": [0],
 +                "DB_ReadLatency": 0,
-+                "DB_WriteLatency": 0
++                "DB_WriteLatency": 0,
++                "ECSc": 264,
++                "ECSint": 1545600
 +            },
 +            "bankwisespec": {
 +                "factRho": 1.0
@@ -2867,10 +2956,10 @@ index 0000000..ae2134b
 +}
 diff --git a/tests/ddr5/ddr5-16Gbx8-4800-2rank.json b/tests/ddr5/ddr5-16Gbx8-4800-2rank.json
 new file mode 100644
-index 0000000..39a45a8
+index 0000000..05186f2
 --- /dev/null
 +++ b/tests/ddr5/ddr5-16Gbx8-4800-2rank.json
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,163 @@
 +{
 +    "memspec": {
 +        "memoryId": "DDR5_16Gb_x8_4800B",
@@ -3000,7 +3089,9 @@ index 0000000..39a45a8
 +            "ZQLAT": 72,
 +            "RCD_LatencyAdder": [0],
 +            "DB_ReadLatency": 0,
-+            "DB_WriteLatency": 0
++            "DB_WriteLatency": 0,
++            "ECSc": 264,
++            "ECSint": 1545600
 +        },
 +        "bankwisespec": {
 +            "factRho": 1.0
@@ -3034,10 +3125,10 @@ index 0000000..39a45a8
 +}
 diff --git a/tests/ddr5/ddr5-16Gbx8-4800.json b/tests/ddr5/ddr5-16Gbx8-4800.json
 new file mode 100644
-index 0000000..36c73a3
+index 0000000..bdf8659
 --- /dev/null
 +++ b/tests/ddr5/ddr5-16Gbx8-4800.json
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,163 @@
 +{
 +    "memspec": {
 +        "memoryId": "DDR5_16Gb_x8_4800B",
@@ -3167,7 +3258,9 @@ index 0000000..36c73a3
 +            "ZQLAT": 72,
 +            "RCD_LatencyAdder": [0],
 +            "DB_ReadLatency": 0,
-+            "DB_WriteLatency": 0
++            "DB_WriteLatency": 0,
++            "ECSc": 264,
++            "ECSint": 1545600
 +        },
 +        "bankwisespec": {
 +            "factRho": 1.0
@@ -3201,10 +3294,10 @@ index 0000000..36c73a3
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..00ab20c
+index 0000000..c19f902
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,2249 @@
+@@ -0,0 +1,2469 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -3347,6 +3440,17 @@ index 0000000..00ab20c
 +    checker.insert(DRAMSys::Command::ACT, bank1, 0);
 +    checker.insert(DRAMSys::Command::PREPB, bank0, 0);
 +    checker.insert(DRAMSys::Command::MRW, bank1, 0);
++}
++
++void sendOverdueEcsCommand(const DRAMSys::MemSpecDDR5& memSpec,
++                           const DRAMSys::McConfig& mcConfig,
++                           const tlm::tlm_generic_payload& payload,
++                           DRAMSys::Command command)
++{
++    redirectStdoutToStderr();
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    sc_core::sc_start(memSpec.tECSint + memSpec.tCK);
++    checker.insert(command, payload, 0);
 +}
 +
 +void sendUnsupportedMpcInsert(const DRAMSys::MemSpecDDR5& memSpec,
@@ -3672,6 +3776,35 @@ index 0000000..00ab20c
 +    EXPECT_EQ(writeStrobe.end, memSpec.tWL + tBurst);
 +}
 +
++TEST(DDR5MemSpec, OnDieEccTimingFields)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++
++    EXPECT_EQ(memSpec.tECSc, memSpec.tCK * 264.0);
++    EXPECT_EQ(memSpec.tECSint, memSpec.tCK * 1545600.0);
++    const sc_time internalSequence =
++        memSpec.tMPC_Delay + memSpec.tRCD + memSpec.tWL + memSpec.tWR + memSpec.tRP;
++    EXPECT_LT(internalSequence, memSpec.tECSc);
++    EXPECT_EQ(memSpec.getEcsOperationTime(), memSpec.tECSc);
++
++    tlm::tlm_generic_payload payload;
++    const DRAMSys::Command mpcEcs(DRAMSys::Command::MPC, DRAMSys::Command::MPC_ECS);
++    EXPECT_EQ(memSpec.getExecutionTime(mpcEcs, payload), memSpec.tECSc);
++
++    auto tuned = raw;
++    tuned.memtimingspec.ECSc = 100;
++    DRAMSys::MemSpecDDR5 tunedSpec(tuned);
++    const sc_time tunedSequence = tunedSpec.tMPC_Delay + tunedSpec.tRCD +
++                                  tunedSpec.tWL + tunedSpec.tWR + tunedSpec.tRP;
++    EXPECT_EQ(tunedSpec.tECSc, tunedSpec.tCK * 100.0);
++    EXPECT_EQ(tunedSpec.getEcsOperationTime(), tunedSequence);
++    EXPECT_EQ(tunedSpec.getExecutionTime(mpcEcs, payload), tunedSequence);
++}
++
 +TEST(DDR5MemSpec, ModeCommandClassification)
 +{
 +    EXPECT_TRUE(DRAMSys::Command::isSupportedMpcOpcode(DRAMSys::Command::MPC_CSTMN));
@@ -3680,6 +3813,7 @@ index 0000000..00ab20c
 +    EXPECT_TRUE(DRAMSys::Command::isSupportedMpcOpcode(DRAMSys::Command::MPC_SET1N));
 +    EXPECT_TRUE(DRAMSys::Command::isSupportedMpcOpcode(DRAMSys::Command::MPC_CONFIGTDLLK_FIRST));
 +    EXPECT_TRUE(DRAMSys::Command::isSupportedMpcOpcode(DRAMSys::Command::MPC_CSGEARDOWN));
++    EXPECT_TRUE(DRAMSys::Command::isSupportedMpcOpcode(DRAMSys::Command::MPC_ECS));
 +    EXPECT_FALSE(DRAMSys::Command::isSupportedMpcOpcode(0x0D));
 +    EXPECT_FALSE(DRAMSys::Command::isSupportedMpcOpcode(0x90));
 +
@@ -3689,6 +3823,7 @@ index 0000000..00ab20c
 +    EXPECT_TRUE(DRAMSys::Command::mpcRequiresAllBanksIdle(DRAMSys::Command::MPC_DLL_RESET));
 +    EXPECT_TRUE(DRAMSys::Command::mpcRequiresAllBanksIdle(DRAMSys::Command::MPC_REFRTTAP));
 +    EXPECT_TRUE(DRAMSys::Command::mpcRequiresAllBanksIdle(DRAMSys::Command::MPC_PDAENPE));
++    EXPECT_TRUE(DRAMSys::Command::mpcRequiresAllBanksIdle(DRAMSys::Command::MPC_ECS));
 +    EXPECT_TRUE(DRAMSys::Command::mpcRequiresAllBanksIdle(
 +        DRAMSys::Command::MPC_DQSRTTPARK_FIRST));
 +    EXPECT_TRUE(DRAMSys::Command::mpcRequiresAllBanksIdle(DRAMSys::Command::MPC_CSGEARDOWN));
@@ -4000,6 +4135,14 @@ index 0000000..00ab20c
 +    auto badMpcCs = raw;
 +    badMpcCs.memtimingspec.MPC_CS = 9;
 +    EXPECT_DEATH(constructMemSpec(badMpcCs), "MPC_CS must be between 3.5 and 8 nCK");
++
++    auto zeroEcsc = raw;
++    zeroEcsc.memtimingspec.ECSc = 0;
++    EXPECT_DEATH(constructMemSpec(zeroEcsc), "ECSc and ECSint must be nonzero");
++
++    auto zeroEcsint = raw;
++    zeroEcsint.memtimingspec.ECSint = 0;
++    EXPECT_DEATH(constructMemSpec(zeroEcsint), "ECSc and ECSint must be nonzero");
 +}
 +
 +TEST_F(DDR5DeathTest, InvalidRcdAndDimmConfigStops)
@@ -4093,6 +4236,7 @@ index 0000000..00ab20c
 +                              DRAMSys::Command::MPC_CATM,
 +                              DRAMSys::Command::MPC_DLL_RESET,
 +                              DRAMSys::Command::MPC_PDAENPE,
++                              DRAMSys::Command::MPC_ECS,
 +                              DRAMSys::Command::MPC_REFRTTAP})
 +    {
 +        const DRAMSys::Command mpc(DRAMSys::Command::MPC, opcode);
@@ -4104,6 +4248,29 @@ index 0000000..00ab20c
 +    setPayloadBank(bank1, 1);
 +    EXPECT_DEATH(sendPartialPrechargeViolation(memSpec, mcConfig, bank0, bank1),
 +                 "Command requires all banks idle");
++}
++
++TEST_F(DDR5DeathTest, EcsIntervalExceededStops)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto tuned = raw;
++    tuned.memtimingspec.ECSint = 1000;
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++
++    EXPECT_DEATH(sendOverdueEcsCommand(memSpec, mcConfig, payload, DRAMSys::Command::ACT),
++                 "ECS interval tECSint exceeded");
++    EXPECT_DEATH(sendOverdueEcsCommand(
++                     memSpec,
++                     mcConfig,
++                     payload,
++                     DRAMSys::Command(DRAMSys::Command::MPC, DRAMSys::Command::MPC_ECS)),
++                 "ECS interval tECSint exceeded");
 +}
 +
 +TEST_F(DDR5DeathTest, UnsupportedMpcOpcodeStops)
@@ -5104,14 +5271,13 @@ index 0000000..00ab20c
 +                  memSpec.tMPC_Delay);
 +    }
 +
-+    const std::array<DRAMSys::Command::MpcOpcode, 13> idleOpcodes = {
++    const std::array<DRAMSys::Command::MpcOpcode, 12> idleOpcodes = {
 +        DRAMSys::Command::MPC_CSTMN,
 +        DRAMSys::Command::MPC_CSTMX,
 +        DRAMSys::Command::MPC_CATM,
 +        DRAMSys::Command::MPC_DLL_RESET,
 +        DRAMSys::Command::MPC_PDAENPX,
 +        DRAMSys::Command::MPC_PDAENPE,
-+        DRAMSys::Command::MPC_ECS,
 +        DRAMSys::Command::MPC_REFRTTAP,
 +        DRAMSys::Command::MPC_DQSRTTPARK_FIRST,
 +        DRAMSys::Command::MPC_RTTPARK_FIRST,
@@ -5187,6 +5353,124 @@ index 0000000..00ab20c
 +    }
 +}
 +
++TEST(DDR5Checker, OnDieEccCommandConstraints)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    const DRAMSys::Command mpcEcs(DRAMSys::Command::MPC, DRAMSys::Command::MPC_ECS);
++    const DRAMSys::Command otherMpc(DRAMSys::Command::MPC, DRAMSys::Command::MPC_CSTMN);
++    const sc_time ecsDelay = memSpec.getEcsOperationTime();
++    EXPECT_GT(ecsDelay, memSpec.tMPC_Delay);
++
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++    {
++        DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++        checker.insert(mpcEcs, payload, 0);
++        const std::array<DRAMSys::Command, 9> nextCommands = {
++            DRAMSys::Command(DRAMSys::Command::ACT),
++            DRAMSys::Command(DRAMSys::Command::RD),
++            DRAMSys::Command(DRAMSys::Command::WR),
++            DRAMSys::Command(DRAMSys::Command::MRR),
++            DRAMSys::Command(DRAMSys::Command::MRW),
++            DRAMSys::Command(DRAMSys::Command::VREFCA),
++            DRAMSys::Command(DRAMSys::Command::VREFCS),
++            otherMpc,
++            mpcEcs};
++        for (const auto& next : nextCommands)
++            EXPECT_EQ(checker.timeToSatisfyConstraints(next, payload, 0), ecsDelay);
++    }
++
++    auto tuned = raw;
++    tuned.memtimingspec.ECSc = 100;
++    DRAMSys::MemSpecDDR5 shortSpec(tuned);
++    const DRAMSys::McConfig shortConfig(defaultMcConfig(), shortSpec.tCK);
++    const sc_time internalSequence = shortSpec.tMPC_Delay + shortSpec.tRCD +
++                                     shortSpec.tWL + shortSpec.tWR + shortSpec.tRP;
++    EXPECT_EQ(shortSpec.getEcsOperationTime(), internalSequence);
++    {
++        DRAMSys::CheckerDDR5 checker(shortSpec, shortConfig);
++        checker.insert(mpcEcs, payload, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT, payload, 0),
++                  internalSequence);
++    }
++
++    auto twoRankVariant = parseDDR5MemSpec(kTwoRankMemSpecPath);
++    ASSERT_TRUE(twoRankVariant.has_value());
++    const auto& twoRankRaw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(twoRankVariant->getVariant());
++    DRAMSys::MemSpecDDR5 twoRankSpec(twoRankRaw);
++    const DRAMSys::McConfig twoRankConfig(defaultMcConfig(), twoRankSpec.tCK);
++    tlm::tlm_generic_payload rank0Bank0;
++    setPayloadRankBank(rank0Bank0, 0, 0);
++    tlm::tlm_generic_payload rank1Bank0;
++    setPayloadRankBank(rank1Bank0, 1, 0);
++    DRAMSys::CheckerDDR5 twoRankChecker(twoRankSpec, twoRankConfig);
++    twoRankChecker.insert(mpcEcs, rank0Bank0, 0);
++    EXPECT_EQ(twoRankChecker.timeToSatisfyConstraints(
++                  DRAMSys::Command::ACT, rank0Bank0, 0),
++              twoRankSpec.getEcsOperationTime());
++    EXPECT_EQ(twoRankChecker.timeToSatisfyConstraints(
++                  DRAMSys::Command::ACT, rank1Bank0, 0),
++              twoRankSpec.getCommandLength(mpcEcs));
++}
++
++TEST(DDR5Checker, OnDieEccRmwWriteConstraints)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    tlm::tlm_generic_payload bank0;
++    setPayloadRankBank(bank0, 0, 0);
++    tlm::tlm_generic_payload bank1;
++    setPayloadRankBank(bank1, 0, 1);
++    tlm::tlm_generic_payload bank4;
++    setPayloadRankBank(bank4, 0, 4);
++
++    {
++        DRAMSys::MemSpecDDR5 x8Spec(raw);
++        const DRAMSys::McConfig x8Config(defaultMcConfig(), x8Spec.tCK);
++        DRAMSys::CheckerDDR5 checker(x8Spec, x8Config);
++        checker.insert(DRAMSys::Command::WR, bank0, 0);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, bank0, 0),
++                  x8Spec.tCCD_L_WR2);
++        EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::MWR, bank0, 0),
++                  x8Spec.tCCD_L_WR);
++    }
++
++    auto x4 = raw;
++    x4.memarchitecturespec.width = 4;
++    x4.memarchitecturespec.nbrOfDevices = 8;
++    DRAMSys::MemSpecDDR5 x4Spec(x4);
++    const DRAMSys::McConfig x4Config(defaultMcConfig(), x4Spec.tCK);
++    EXPECT_EQ(x4Spec.bitWidth, 4U);
++    for (const auto command : {DRAMSys::Command::WR,
++                               DRAMSys::Command::MWR,
++                               DRAMSys::Command::WRA,
++                               DRAMSys::Command::MWRA})
++    {
++        DRAMSys::CheckerDDR5 checker(x4Spec, x4Config);
++        checker.insert(command, bank0, 0);
++        for (const auto next : {DRAMSys::Command::WR,
++                                DRAMSys::Command::MWR,
++                                DRAMSys::Command::WRA,
++                                DRAMSys::Command::MWRA})
++        {
++            EXPECT_EQ(checker.timeToSatisfyConstraints(next, bank0, 0),
++                      x4Spec.tCCD_L_WR);
++            EXPECT_EQ(checker.timeToSatisfyConstraints(next, bank1, 0),
++                      x4Spec.tCCD_M_WR);
++            EXPECT_EQ(checker.timeToSatisfyConstraints(next, bank4, 0),
++                      x4Spec.tCCD_S_WR);
++        }
++    }
++}
++
 +class DDR5StartupTest : public SystemCTest
 +{
 +};
@@ -5251,6 +5535,35 @@ index 0000000..00ab20c
 +
 +    const sc_time rdTime = advanceAndInsert(DRAMSys::Command::RD);
 +    EXPECT_GT(rdTime, wrTime);
++}
++
++class DDR5EcsIntervalTest : public SystemCTest
++{
++};
++
++TEST_F(DDR5EcsIntervalTest, RefreshAndEcsCommandsResetInterval)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto tuned = raw;
++    tuned.memtimingspec.ECSint = 1000;
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++    const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++    tlm::tlm_generic_payload payload;
++    setPayloadBank(payload, 0);
++    const DRAMSys::Command mpcEcs(DRAMSys::Command::MPC, DRAMSys::Command::MPC_ECS);
++
++    DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++    sc_core::sc_start(memSpec.tECSint);
++    checker.insert(DRAMSys::Command::REFAB, payload, 0);
++    sc_core::sc_start(memSpec.tECSint);
++    checker.insert(DRAMSys::Command::SREFEN, payload, 0);
++    sc_core::sc_start(memSpec.tECSint);
++    checker.insert(mpcEcs, payload, 0);
++    sc_core::sc_start(memSpec.tECSint);
++    checker.insert(DRAMSys::Command::MRW, payload, 0);
 +}
 +
 +class DDR5SimulationTest : public SystemCTest

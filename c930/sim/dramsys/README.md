@@ -152,12 +152,13 @@ entry and exit (`SREFEN`, `SREFEX`) are reachable with a closed page policy and
 work with power analysis on: the patch pins DRAMPower to a v6.3.1-based commit
 that adds the missing DDR5 `SREFEX` command-bus pattern.
 
-DRAMUtils v1.16.0 has no DDR5 self-refresh, mode-register, RCD, or DIMM
-fields. The patch adds `cmake/patches/ApplyDramutilsDdr5Timing.cmake` and runs
-it from the CMake fetch step. It adds `CSL`, `DLLK`, `MRR`, `MRR_p`, `MRW`,
-`MRD`, `DFE`, `MPC_Delay`, `MPC_CS`, `VrefCA_Delay`, `VrefCS_Delay`, `ZQCAL`,
-`ZQLAT`, `RCD_LatencyAdder`, `DB_ReadLatency`, and `DB_WriteLatency` to the
-fetched DRAMUtils `MemSpecDDR5` timing spec, and `dimmType`,
+DRAMUtils v1.16.0 has no DDR5 self-refresh, mode-register, RCD, DIMM, or
+on-die ECC timing fields. The patch adds
+`cmake/patches/ApplyDramutilsDdr5Timing.cmake` and runs it from the CMake
+fetch step. It adds `CSL`, `DLLK`, `MRR`, `MRR_p`, `MRW`, `MRD`, `DFE`,
+`MPC_Delay`, `MPC_CS`, `VrefCA_Delay`, `VrefCS_Delay`, `ZQCAL`, `ZQLAT`,
+`RCD_LatencyAdder`, `DB_ReadLatency`, `DB_WriteLatency`, `ECSc`, and `ECSint`
+to the fetched DRAMUtils `MemSpecDDR5` timing spec, and `dimmType`,
 `nbrOfDIMMsPerChannel`, `RCD_CAMode`, `maxWriteDiesPerChannel`,
 `maxRefreshDiesPerChannel`, `maxWriteDiesPerDIMM`, and
 `maxRefreshDiesPerDIMM` to the architecture spec. It also splits the timing
@@ -166,19 +167,25 @@ memory spec files must set all of these fields. The provided DDR5 config uses
 `CSL = 24`, `DLLK = 1536`, `MRR = 34`, `MRR_p = 8`, `MRW = 12`, `MRD = 34`,
 `DFE = 192`, `MPC_Delay = 34`, `MPC_CS = 4`, `VrefCA_Delay = 34`,
 `VrefCS_Delay = 34`, `ZQCAL = 2400`, `ZQLAT = 72`, `RCD_LatencyAdder = [0]`,
-`DB_ReadLatency = 0`, `DB_WriteLatency = 0`, `dimmType = "UDIMM"`,
-`nbrOfDIMMsPerChannel = 1`, `RCD_CAMode = "DDR"`, and zero module die
-limits (automatic defaults). `MPC_CS` must be between 3.5 and 8 nCK. The
-default bridge and SoC smoke tests still use DDR4.
+`DB_ReadLatency = 0`, `DB_WriteLatency = 0`, `ECSc = 264`,
+`ECSint = 1545600`, `dimmType = "UDIMM"`, `nbrOfDIMMsPerChannel = 1`,
+`RCD_CAMode = "DDR"`, and zero module die limits (automatic defaults).
+`ECSc` is the ECS operation time in nCK and `ECSint` is the maximum periodic
+ECS interval in nCK. At DDR5-4800, `ECSc = 264` is `max(176 nCK, 110 ns)`,
+and `ECSint = 1545600` is 0.644 ms for a 16Gb device. `MPC_CS` must be
+between 3.5 and 8 nCK. `ECSc` and `ECSint` must be nonzero. The default
+bridge and SoC smoke tests still use DDR4.
 
 `CheckerDDR5` checks these DDR5 timings:
 
 - Reads use `tCCD_L` to the same bank, `tCCD_M` to a different bank in the same
   bank group, and `tCCD_S` at rank level.
 - Writes use `tCCD_L_WR2` for unmasked writes (`WR`, `WRA`) and `tCCD_L_WR`
-  for masked writes (`MWR`, `MWRA`) to the same bank, `tCCD_M_WR` to a
-  different bank in the same bank group, and `tCCD_S_WR` at rank level. The
-  delay depends on the second write command.
+  for masked writes (`MWR`, `MWRA`) to the same bank on x8/x16 devices. On
+  x4 devices every BL16 write needs a read-modify-write, so `tCCD_L_WR`
+  applies to all write commands. Writes use `tCCD_M_WR` to a different bank in
+  the same bank group, and `tCCD_S_WR` at rank level. The delay depends on the
+  second write command.
 - Write-to-read uses `tWRRD_L` to the same bank, `tWRRD_M` to a different bank
   in the same bank group, and `tWRRD_S` at rank level. Read-to-write uses
   `tRDWR` inside one rank.
@@ -216,9 +223,16 @@ default bridge and SoC smoke tests still use DDR4.
 - `MRW` to `MRW` uses `tMRW`; `MRW` to any other command uses `tMRD`. A DFE
   mode register write (address `0x70` through `0xF8`) to `RD`, `RDA`, `WR`,
   `MWR`, `WRA`, or `MWRA` uses `tDFE`.
-- `MPC` to any command uses `tMPC_Delay`. `PREPB`, `PRESB`, and `PREAB` to
-  `ZQCST` use 1 tCK. `ZQCST` to `ZQCST` or `ZQCLH` uses `tZQCAL`. `ZQCLH` to
-  any command uses `tZQLAT`.
+- `MPC` to any command uses `tMPC_Delay`, except `MPC_ECS`. ECS requires all
+  banks idle and blocks every supported command on its rank for the ECS
+  operation time. That time is
+  `max(tECSc, tMPC_Delay + tRCD + tWL + tWR + tRP)`, which covers the internal
+  ACT to RD to WR to PRE sequence plus the `ntCK` needed to meet `tECSc`.
+  `PREPB`, `PRESB`, and `PREAB` to `ZQCST` use 1 tCK. `ZQCST` to `ZQCST` or
+  `ZQCLH` uses `tZQCAL`. `ZQCLH` to any command uses `tZQLAT`.
+- On-die ECC scrubbing requires a trigger at least every `tECSint`. The
+  checker tracks the deadline per rank and stops if a command arrives after
+  it. `REFAB`, `SREFEN`, and `MPC_ECS` reset the deadline.
 - `VREFCA` and `VREFCS` to any command use `tVrefCA_Delay` and
   `tVrefCS_Delay`. `RD`/`RDA` to `MRR`, `MRW`, idle-only `MPC`, or Vref use
   `tRTP + tRP`; `WR`/`MWR`/`WRA`/`MWRA` use `tWL + tBURST + tWR + tRP`.
@@ -251,9 +265,10 @@ default bridge and SoC smoke tests still use DDR4.
     command until its activity fits both limits; per-DIMM limits aggregate both
     subchannels.
 
-Electrical PHY timing, RCD parity/error handling, fine output delay, and
-training are out of scope. The checker is still not a full JEDEC DDR5 timing
-model. The patch's DDR5 unit tests cover each of the timing groups above.
+Electrical PHY timing, on-die ECC error reporting and transparency registers,
+RCD parity/error handling, fine output delay, and training are out of scope.
+The checker is still not a full JEDEC DDR5 timing model. The patch's DDR5
+unit tests cover each of the timing groups above.
 
 ## Files
 
@@ -288,16 +303,17 @@ model. The patch's DDR5 unit tests cover each of the timing groups above.
 - `configs/ddr5-bridge-smoke.json`: minimal DDR5 test config. It reuses
   `fr_fcfs.json`.
 - `configs/ddr5-16Gbx8-4800.json`: DDR5-4800 16Gb x8 memspec for the minimal
-  model, with `CSL`, `DLLK`, mode-register, MPC, and Vref timings, and the
-  RCD/DIMM fields (`UDIMM`, one DIMM per channel, zero RCD and DB latency,
-  automatic module die limits).
+  model, with `CSL`, `DLLK`, mode-register, MPC, and Vref timings, on-die ECC
+  timings (`ECSc`, `ECSint`), and the RCD/DIMM fields (`UDIMM`, one DIMM per
+  channel, zero RCD and DB latency, automatic module die limits).
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
   checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests (including a
-  two-rank config and address map), enables `DDR5_SIM`, pins DRAMPower to a
+  two-rank config and address map),   enables `DDR5_SIM`, pins DRAMPower to a
   commit with the DDR5 `SREFEX` interface pattern fix, and adds a CMake patch
-  script that adds the DDR5 timing fields to the fetched DRAMUtils v1.16.0
-  `MemSpecDDR5` header and splits the timing spec JSON field list.
+  script that adds the DDR5 timing fields, including on-die ECC timings, to
+  the fetched DRAMUtils v1.16.0 `MemSpecDDR5` header and splits the timing
+  spec JSON field list.
 
 ## Bridge test
 
