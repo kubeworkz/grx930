@@ -245,6 +245,14 @@ bridge and SoC smoke tests still use DDR4.
   - `dimmType` is `UDIMM`, `RDIMM`, or `LRDIMM`. `RCD_CAMode` is `DDR`,
     `SDR1`, or `SDR2`. `nbrOfRanks` must equal `nbrOfDIMMRanks *
     nbrOfDIMMsPerChannel`.
+  - `RCD_CAMode` sets command-bus timing. `DDR` uses 2 nCK per command on the
+    shared host command bus and on each DIMM's QCA bus. `SDR1` and `SDR2` use
+    4 nCK on the shared host command bus because the host DCA runs at single
+    data rate. On QCA, the 2N command takes 4 nCK. `SDR1` adds one nCK of
+    extra setup before the command; `SDR2` adds one nCK of extra hold after
+    the command. The QCA command window is therefore 5 nCK in both SDR modes,
+    with SDR1 one nCK earlier than SDR2. Host command-bus timing is shared
+    across DIMMs; QCA command-bus timing is tracked per DIMM.
   - `RCD_LatencyAdder` has one 0 to 4 nCK value per DIMM. The checker treats
     command timestamps as host time and delivers commands to DRAM at host time
     plus the target DIMM's RCD latency adder. It tracks host command-bus timing

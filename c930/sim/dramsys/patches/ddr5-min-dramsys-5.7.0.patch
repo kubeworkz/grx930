@@ -373,10 +373,10 @@ index ec77666..34330e6 100644
  
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
 new file mode 100644
-index 0000000..6fef667
+index 0000000..6f5c4d8
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,480 @@
 +#include "MemSpecDDR5.h"
 +
 +#include <algorithm>
@@ -624,8 +624,17 @@ index 0000000..6fef667
 +        SC_REPORT_FATAL("MemSpecDDR5",
 +                        "maxRefreshDiesPerDIMM must be at least maxRefreshDiesPerChannel.");
 +
-+    // DDR5 uses a two-cycle command/address bus.
-+    std::fill(commandLengthInCycles.begin(), commandLengthInCycles.end(), 2.0);
++    // SDR host modes use an SDR DCA bus and 2N QCA timing. SDR1 extends the
++    // QCA command window by one setup cycle before the command; SDR2 extends
++    // it by one hold cycle after the command.
++    const double caCommandFactor = (rcdCaMode == RcdCaMode::DDR) ? 1.0 : 2.0;
++    const double qcaSetupCycles =
++        (rcdCaMode == RcdCaMode::SDR1) ? 1.0 : 0.0;
++    const double qcaHoldCycles =
++        (rcdCaMode == RcdCaMode::SDR2) ? 1.0 : 0.0;
++    std::fill(commandLengthInCycles.begin(),
++              commandLengthInCycles.end(),
++              2.0 * caCommandFactor + qcaSetupCycles + qcaHoldCycles);
 +
 +    deviceSizeBits =
 +        static_cast<uint64_t>(banksPerRank) * rowsPerBank * columnsPerRow * bitWidth;
@@ -770,6 +779,60 @@ index 0000000..6fef667
 +    return {};
 +}
 +
++double MemSpecDDR5::getHostCommandLengthInCycles(Command command) const
++{
++    // Host DCA and nominal QCA 2N timing both double in SDR modes; the setup
++    // and hold cycles extend only the QCA command window.
++    return getCommandLengthInCycles(command) - getQcaCommandSetupInCycles() -
++           getQcaCommandHoldInCycles();
++}
++
++sc_time MemSpecDDR5::getHostCommandLength(Command command) const
++{
++    return tCK * getHostCommandLengthInCycles(command);
++}
++
++double MemSpecDDR5::getQcaCommandLengthInCycles(Command command) const
++{
++    return getCommandLengthInCycles(command);
++}
++
++sc_time MemSpecDDR5::getQcaCommandLength(Command command) const
++{
++    return tCK * getQcaCommandLengthInCycles(command);
++}
++
++double MemSpecDDR5::getQcaCommandSetupInCycles() const
++{
++    return (rcdCaMode == RcdCaMode::SDR1) ? 1.0 : 0.0;
++}
++
++sc_time MemSpecDDR5::getQcaCommandSetupTime() const
++{
++    return tCK * getQcaCommandSetupInCycles();
++}
++
++double MemSpecDDR5::getQcaCommandHoldInCycles() const
++{
++    return (rcdCaMode == RcdCaMode::SDR2) ? 1.0 : 0.0;
++}
++
++sc_time MemSpecDDR5::getQcaCommandHoldTime() const
++{
++    return tCK * getQcaCommandHoldInCycles();
++}
++
++TimeInterval MemSpecDDR5::getQcaCommandInterval(Command command,
++                                                sc_time rcdLatency) const
++{
++    const sc_time commandTime = tPHYCA + rcdLatency;
++    const sc_time setup = getQcaCommandSetupTime();
++    // Clamp the setup lead at zero delay without shrinking the QCA window.
++    const sc_time start =
++        (commandTime > setup) ? commandTime - setup : SC_ZERO_TIME;
++    return {start, start + getQcaCommandLength(command)};
++}
++
 +sc_time MemSpecDDR5::getDataBufferDelay(Command command) const
 +{
 +    if (dimmType != DimmType::LRDIMM)
@@ -796,10 +859,10 @@ index 0000000..6fef667
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
 new file mode 100644
-index 0000000..56c1e7d
+index 0000000..e6d9b0a
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,148 @@
 +// Minimal DDR5 memory spec: all-bank and same-bank refresh, refresh management, and power-down.
 +
 +#ifndef MEMSPECDDR5_H
@@ -925,6 +988,16 @@ index 0000000..56c1e7d
 +    [[nodiscard]] sc_core::sc_time getPhyCommandDelay() const { return tPHYCA; }
 +    [[nodiscard]] sc_core::sc_time getPhyReadDelay() const { return tPHYRead; }
 +    [[nodiscard]] sc_core::sc_time getPhyWriteDelay() const { return tPHYWrite; }
++    [[nodiscard]] sc_core::sc_time getHostCommandLength(Command command) const;
++    [[nodiscard]] double getHostCommandLengthInCycles(Command command) const;
++    [[nodiscard]] sc_core::sc_time getQcaCommandLength(Command command) const;
++    [[nodiscard]] double getQcaCommandLengthInCycles(Command command) const;
++    [[nodiscard]] sc_core::sc_time getQcaCommandSetupTime() const;
++    [[nodiscard]] double getQcaCommandSetupInCycles() const;
++    [[nodiscard]] sc_core::sc_time getQcaCommandHoldTime() const;
++    [[nodiscard]] double getQcaCommandHoldInCycles() const;
++    [[nodiscard]] TimeInterval getQcaCommandInterval(Command command,
++                                                    sc_core::sc_time rcdLatency) const;
 +    [[nodiscard]] TimeInterval
 +    getHostDataStrobeInterval(Command command, sc_core::sc_time rcdLatency) const;
 +    [[nodiscard]] sc_core::sc_time getEcsOperationTime() const;
@@ -1259,10 +1332,10 @@ index bd7967e..b98d4ba 100644
      const size_t bankOffset = controllerID * memSpec.banksPerChannel;
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.cpp b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
 new file mode 100644
-index 0000000..80209e6
+index 0000000..b4badd3
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.cpp
-@@ -0,0 +1,1058 @@
+@@ -0,0 +1,1085 @@
 +#include "CheckerDDR5.h"
 +#include "DRAMSys/common/DebugManager.h"
 +
@@ -1477,6 +1550,32 @@ index 0000000..80209e6
 +sc_time CheckerDDR5::getPhyWriteDelay() const
 +{
 +    return memSpec.getPhyWriteDelay();
++}
++
++sc_time CheckerDDR5::getHostCommandLength(Command command) const
++{
++    return memSpec.getHostCommandLength(command);
++}
++
++sc_time CheckerDDR5::getQcaCommandLength(Command command) const
++{
++    return memSpec.getQcaCommandLength(command);
++}
++
++sc_time CheckerDDR5::getQcaCommandSetupTime() const
++{
++    return memSpec.getQcaCommandSetupTime();
++}
++
++sc_time CheckerDDR5::getQcaCommandHoldTime() const
++{
++    return memSpec.getQcaCommandHoldTime();
++}
++
++TimeInterval CheckerDDR5::getQcaCommandInterval(Command command,
++                                                sc_time rcdLatency) const
++{
++    return memSpec.getQcaCommandInterval(command, rcdLatency);
 +}
 +
 +void CheckerDDR5::validateEcsInterval(Command command,
@@ -2283,7 +2382,8 @@ index 0000000..80209e6
 +                       [&](const ModuleActivity& activity)
 +                       { return activity.end <= currentTime; }),
 +        moduleActivities.end());
-+    const sc_time commandLength = memSpec.getCommandLength(command);
++    const sc_time hostCommandLength = memSpec.getHostCommandLength(command);
++    const sc_time qcaCommandLength = memSpec.getQcaCommandLength(command);
 +    if (isWriteCommand(command))
 +    {
 +        moduleActivities.push_back({currentTime + memSpec.tWL,
@@ -2304,9 +2404,9 @@ index 0000000..80209e6
 +    }
 +    nextCommandOnBus[static_cast<std::size_t>(controllerID)] =
 +        std::max(nextCommandOnBus[static_cast<std::size_t>(controllerID)],
-+                 hostTime + commandLength);
++                 hostTime + hostCommandLength);
 +    nextQcaCommandOnBus[dimmBusIndex] =
-+        std::max(nextQcaCommandOnBus[dimmBusIndex], currentTime + commandLength);
++        std::max(nextQcaCommandOnBus[dimmBusIndex], currentTime + qcaCommandLength);
 +
 +    pruneHostDataWindows(hostTime);
 +    if (isReadCommand(command) || isWriteCommand(command))
@@ -2323,10 +2423,10 @@ index 0000000..80209e6
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR5.h b/src/DRAMSys/controller/checker/CheckerDDR5.h
 new file mode 100644
-index 0000000..f678b81
+index 0000000..32cd1d2
 --- /dev/null
 +++ b/src/DRAMSys/controller/checker/CheckerDDR5.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,116 @@
 +// Minimal DDR5 timing checker: all-bank and same-bank refresh, refresh management, power-down.
 +
 +#ifndef CHECKERDDR5_H
@@ -2355,6 +2455,12 @@ index 0000000..f678b81
 +    [[nodiscard]] sc_core::sc_time getPhyCommandDelay() const;
 +    [[nodiscard]] sc_core::sc_time getPhyReadDelay() const;
 +    [[nodiscard]] sc_core::sc_time getPhyWriteDelay() const;
++    [[nodiscard]] sc_core::sc_time getHostCommandLength(Command command) const;
++    [[nodiscard]] sc_core::sc_time getQcaCommandLength(Command command) const;
++    [[nodiscard]] sc_core::sc_time getQcaCommandSetupTime() const;
++    [[nodiscard]] sc_core::sc_time getQcaCommandHoldTime() const;
++    [[nodiscard]] TimeInterval getQcaCommandInterval(Command command,
++                                                    sc_core::sc_time rcdLatency) const;
 +
 +private:
 +    static constexpr std::size_t kMpcTargetCount = 3;
@@ -3569,10 +3675,10 @@ index 0000000..0d717fc
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..3e56bbd
+index 0000000..797e9b5
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,2940 @@
+@@ -0,0 +1,3165 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -3982,6 +4088,138 @@ index 0000000..3e56bbd
 +              lrdimmSpec.tWL + lrdimmSpec.tCK * 8.0 + lrdimmSpec.tDBWriteLatency);
 +}
 +
++TEST(DDR5MemSpec, RcdCaModeCommandBusLengths)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    struct CaModeCase
++    {
++        const char* mode;
++        double hostCycles;
++        double qcaCycles;
++        double setupCycles;
++        double holdCycles;
++        double intervalStartCycles;
++        double intervalEndCycles;
++    };
++    const std::array<CaModeCase, 3> cases = {{
++        {"DDR", 2.0, 2.0, 0.0, 0.0, 2.0, 4.0},
++        {"SDR1", 4.0, 5.0, 1.0, 0.0, 1.0, 6.0},
++        {"SDR2", 4.0, 5.0, 0.0, 1.0, 2.0, 7.0},
++    }};
++    for (const auto& caCase : cases)
++    {
++        auto tuned = raw;
++        tuned.memarchitecturespec.dimmType = "RDIMM";
++        tuned.memarchitecturespec.RCD_CAMode = caCase.mode;
++        tuned.memtimingspec.RCD_LatencyAdder = {2};
++        DRAMSys::MemSpecDDR5 memSpec(tuned);
++        const sc_time hostLength = memSpec.tCK * caCase.hostCycles;
++        const sc_time qcaLength = memSpec.tCK * caCase.qcaCycles;
++        const sc_time setupTime = memSpec.tCK * caCase.setupCycles;
++        const sc_time holdTime = memSpec.tCK * caCase.holdCycles;
++        EXPECT_DOUBLE_EQ(memSpec.getCommandLengthInCycles(DRAMSys::Command::RD),
++                         caCase.qcaCycles)
++            << caCase.mode;
++        EXPECT_EQ(memSpec.getCommandLength(DRAMSys::Command::RD), qcaLength)
++            << caCase.mode;
++        EXPECT_DOUBLE_EQ(memSpec.getHostCommandLengthInCycles(DRAMSys::Command::RD),
++                         caCase.hostCycles)
++            << caCase.mode;
++        EXPECT_EQ(memSpec.getHostCommandLength(DRAMSys::Command::RD), hostLength)
++            << caCase.mode;
++        EXPECT_DOUBLE_EQ(memSpec.getQcaCommandLengthInCycles(DRAMSys::Command::RD),
++                         caCase.qcaCycles)
++            << caCase.mode;
++        EXPECT_EQ(memSpec.getQcaCommandLength(DRAMSys::Command::RD), qcaLength)
++            << caCase.mode;
++        EXPECT_DOUBLE_EQ(memSpec.getQcaCommandSetupInCycles(), caCase.setupCycles)
++            << caCase.mode;
++        EXPECT_EQ(memSpec.getQcaCommandSetupTime(), setupTime) << caCase.mode;
++        EXPECT_DOUBLE_EQ(memSpec.getQcaCommandHoldInCycles(), caCase.holdCycles)
++            << caCase.mode;
++        EXPECT_EQ(memSpec.getQcaCommandHoldTime(), holdTime) << caCase.mode;
++        const auto interval =
++            memSpec.getQcaCommandInterval(DRAMSys::Command::RD,
++                                          memSpec.tRCDLatency[0]);
++        EXPECT_EQ(interval.start, memSpec.tCK * caCase.intervalStartCycles)
++            << caCase.mode;
++        EXPECT_EQ(interval.end, memSpec.tCK * caCase.intervalEndCycles)
++            << caCase.mode;
++        EXPECT_EQ(interval.end - interval.start, qcaLength) << caCase.mode;
++    }
++}
++
++TEST(DDR5MemSpec, Sdr1SetupAndSdr2HoldDistinguishQcaTiming)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    auto makeSpec = [&](const char* mode)
++    {
++        auto tuned = raw;
++        tuned.memarchitecturespec.dimmType = "RDIMM";
++        tuned.memarchitecturespec.RCD_CAMode = mode;
++        tuned.memtimingspec.RCD_LatencyAdder = {2};
++        return DRAMSys::MemSpecDDR5(tuned);
++    };
++    const DRAMSys::MemSpecDDR5 sdr1 = makeSpec("SDR1");
++    const DRAMSys::MemSpecDDR5 sdr2 = makeSpec("SDR2");
++
++    EXPECT_EQ(sdr1.getHostCommandLength(DRAMSys::Command::RD),
++              sdr2.getHostCommandLength(DRAMSys::Command::RD));
++    EXPECT_EQ(sdr1.getQcaCommandLength(DRAMSys::Command::RD), sdr1.tCK * 5.0);
++    EXPECT_EQ(sdr2.getQcaCommandLength(DRAMSys::Command::RD), sdr2.tCK * 5.0);
++    EXPECT_NE(sdr1.getHostCommandLength(DRAMSys::Command::RD),
++              sdr1.getQcaCommandLength(DRAMSys::Command::RD));
++    EXPECT_NE(sdr2.getHostCommandLength(DRAMSys::Command::RD),
++              sdr2.getQcaCommandLength(DRAMSys::Command::RD));
++
++    EXPECT_EQ(sdr1.getQcaCommandSetupTime(), sdr1.tCK);
++    EXPECT_EQ(sdr1.getQcaCommandHoldTime(), SC_ZERO_TIME);
++    EXPECT_EQ(sdr2.getQcaCommandSetupTime(), SC_ZERO_TIME);
++    EXPECT_EQ(sdr2.getQcaCommandHoldTime(), sdr2.tCK);
++
++    const auto sdr1Interval = sdr1.getQcaCommandInterval(
++        DRAMSys::Command::RD, sdr1.tRCDLatency[0]);
++    const auto sdr2Interval = sdr2.getQcaCommandInterval(
++        DRAMSys::Command::RD, sdr2.tRCDLatency[0]);
++    EXPECT_EQ(sdr1Interval.start + sdr1.tCK, sdr2Interval.start);
++    EXPECT_EQ(sdr1Interval.end + sdr1.tCK, sdr2Interval.end);
++    EXPECT_EQ(sdr1Interval.end - sdr1Interval.start, sdr1.getQcaCommandLength(
++                                                       DRAMSys::Command::RD));
++    EXPECT_EQ(sdr2Interval.end - sdr2Interval.start, sdr2.getQcaCommandLength(
++                                                       DRAMSys::Command::RD));
++}
++
++TEST(DDR5MemSpec, SdrQcaIntervalKeepsFullLengthAtZeroDelay)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    for (const char* mode : {"SDR1", "SDR2"})
++    {
++        auto tuned = raw;
++        tuned.memarchitecturespec.dimmType = "RDIMM";
++        tuned.memarchitecturespec.RCD_CAMode = mode;
++        tuned.memtimingspec.RCD_LatencyAdder = {0};
++        tuned.memtimingspec.PHY_CA_Latency = 0;
++        DRAMSys::MemSpecDDR5 memSpec(tuned);
++        const sc_time qcaLength = memSpec.getQcaCommandLength(DRAMSys::Command::RD);
++        const auto interval =
++            memSpec.getQcaCommandInterval(DRAMSys::Command::RD,
++                                          memSpec.tRCDLatency[0]);
++        EXPECT_EQ(interval.start, SC_ZERO_TIME) << mode;
++        EXPECT_EQ(interval.end, qcaLength) << mode;
++        EXPECT_EQ(interval.end - interval.start, qcaLength) << mode;
++        EXPECT_EQ(qcaLength, memSpec.tCK * 5.0) << mode;
++    }
++}
++
 +TEST(DDR5MemSpec, Timing)
 +{
 +    auto variant = parseDDR5MemSpec();
@@ -4355,6 +4593,99 @@ index 0000000..3e56bbd
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::RD, payload, 0),
 +              memSpec.tCCD_L);
 +    EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::WR, payload, 0), tRDWR);
++}
++
++TEST(DDR5Checker, RcdCaModeTimesHostAndQcaCommandBuses)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    struct CaModeCase
++    {
++        const char* mode;
++        double hostCycles;
++        double qcaCycles;
++        double setupCycles;
++        double holdCycles;
++    };
++    const std::array<CaModeCase, 3> cases = {{
++        {"DDR", 2.0, 2.0, 0.0, 0.0},
++        {"SDR1", 4.0, 5.0, 1.0, 0.0},
++        {"SDR2", 4.0, 5.0, 0.0, 1.0},
++    }};
++    for (const auto& caCase : cases)
++    {
++        auto tuned = raw;
++        tuned.memarchitecturespec.nbrOfRanks = 4;
++        tuned.memarchitecturespec.nbrOfDIMMRanks = 2;
++        tuned.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++        tuned.memarchitecturespec.nbrOfPhysicalRanks = 4;
++        tuned.memarchitecturespec.nbrOfLogicalRanks = 4;
++        tuned.memarchitecturespec.dimmType = "RDIMM";
++        tuned.memarchitecturespec.RCD_CAMode = caCase.mode;
++        tuned.memtimingspec.RCD_LatencyAdder = {2, 0};
++        DRAMSys::MemSpecDDR5 memSpec(tuned);
++        const DRAMSys::McConfig mcConfig(defaultMcConfig(), memSpec.tCK);
++        const sc_time hostLength = memSpec.tCK * caCase.hostCycles;
++        const sc_time qcaLength = memSpec.tCK * caCase.qcaCycles;
++
++        tlm::tlm_generic_payload dimm0Rank0;
++        setPayloadRankBank(dimm0Rank0, 0, 0);
++        tlm::tlm_generic_payload dimm0Rank1;
++        setPayloadRankBank(dimm0Rank1, 1, 0);
++        tlm::tlm_generic_payload dimm1Rank0;
++        setPayloadRankBank(dimm1Rank0, 2, 0);
++        tlm::tlm_generic_payload dimm1Rank1;
++        setPayloadRankBank(dimm1Rank1, 3, 0);
++
++        {
++            DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++            EXPECT_EQ(checker.getHostCommandLength(DRAMSys::Command::RD), hostLength)
++                << caCase.mode;
++            EXPECT_EQ(checker.getQcaCommandLength(DRAMSys::Command::RD), qcaLength)
++                << caCase.mode;
++            EXPECT_EQ(checker.getQcaCommandSetupTime(),
++                      memSpec.tCK * caCase.setupCycles)
++                << caCase.mode;
++            EXPECT_EQ(checker.getQcaCommandHoldTime(),
++                      memSpec.tCK * caCase.holdCycles)
++                << caCase.mode;
++            checker.insert(DRAMSys::Command::REFSB, dimm0Rank0, 0);
++            EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT,
++                                                       dimm0Rank1,
++                                                       0),
++                      qcaLength)
++                << caCase.mode;
++        }
++        {
++            DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++            checker.insert(DRAMSys::Command::REFSB, dimm0Rank0, 0);
++            // Each DIMM has its own QCA bus, so another DIMM waits only for
++            // the shared host command bus.
++            EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT,
++                                                       dimm1Rank0,
++                                                       0),
++                      hostLength)
++                << caCase.mode;
++        }
++        {
++            DRAMSys::CheckerDDR5 checker(memSpec, mcConfig);
++            checker.insert(DRAMSys::Command::REFSB, dimm1Rank0, 0);
++            // The shared host command bus still holds DIMM 0 for one full
++            // host command length after a DIMM 1 command.
++            EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT,
++                                                       dimm0Rank0,
++                                                       0),
++                      hostLength)
++                << caCase.mode;
++            EXPECT_EQ(checker.timeToSatisfyConstraints(DRAMSys::Command::ACT,
++                                                       dimm1Rank1,
++                                                       0),
++                      qcaLength)
++                << caCase.mode;
++        }
++    }
 +}
 +
 +TEST(DDR5Checker, PhyCommandDelayPreservesSpacing)
