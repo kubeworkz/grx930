@@ -69,11 +69,12 @@ index bf13f66..3bfe897 100644
                                                           std::move(command),
 diff --git a/cmake/patches/ApplyDramutilsDdr5Timing.cmake b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
 new file mode 100644
-index 0000000..e1362aa
+index 0000000..8052b90
 --- /dev/null
 +++ b/cmake/patches/ApplyDramutilsDdr5Timing.cmake
-@@ -0,0 +1,277 @@
-+# Adds the DDR5 self-refresh, mode-register/MPC, RCD, and DIMM fields to the fetched DRAMUtils header.
+@@ -0,0 +1,295 @@
++# Adds the DDR5 self-refresh, mode-register/MPC, RCD, DIMM, PHY timing, signal integrity,
++# and analog training fields to the fetched DRAMUtils header.
 +
 +if(NOT DEFINED DRAMUTILS_SOURCE_DIR)
 +    message(FATAL_ERROR "DRAMUTILS_SOURCE_DIR is not set")
@@ -347,6 +348,23 @@ index 0000000..e1362aa
 +string(FIND "${content}" "PHY_CA_Latency_PerDIMM;" per_dimm_phy_field_pos)
 +if(per_dimm_phy_field_pos EQUAL -1)
 +    message(FATAL_ERROR "Failed to add per-DIMM PHY timing fields to ${header}")
++endif()
++
++string(FIND "${content}" "double PHY_DriveImpedance;" has_phy_si_fields)
++if(has_phy_si_fields EQUAL -1)
++    string(REPLACE
++        "    std::optional<std::vector<uint64_t>> PHY_Write_Latency_PerDIMM;\n};"
++        "    std::optional<std::vector<uint64_t>> PHY_Write_Latency_PerDIMM;\n    double PHY_DriveImpedance;\n    double PHY_Crosstalk;\n    double PHY_Jitter;\n    double PHY_MinEyeHeight;\n    double PHY_MinEyeWidth;\n    uint64_t PHY_AnalogTraining;\n};"
++        content "${content}")
++    string(REPLACE
++        "                            PHY_Write_Latency_PerDIMM))"
++        "                            PHY_Write_Latency_PerDIMM,\n                            PHY_DriveImpedance,\n                            PHY_Crosstalk,\n                            PHY_Jitter,\n                            PHY_MinEyeHeight,\n                            PHY_MinEyeWidth,\n                            PHY_AnalogTraining))"
++        content "${content}")
++endif()
++
++string(FIND "${content}" "double PHY_DriveImpedance;" phy_si_field_pos)
++if(phy_si_field_pos EQUAL -1)
++    message(FATAL_ERROR "Failed to add PHY signal integrity and training fields to ${header}")
 +endif()
 +
 +file(WRITE "${header}" "${content}")
@@ -968,15 +986,17 @@ index 218e0ce..dbeed29 100644
  
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
 new file mode 100644
-index 0000000..c0660c6
+index 0000000..646770b
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.cpp
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,655 @@
 +#include "MemSpecDDR5.h"
 +
 +#include <algorithm>
++#include <cmath>
 +#include <iostream>
 +#include <optional>
++#include <utility>
 +
 +using namespace sc_core;
 +using namespace tlm;
@@ -1162,6 +1182,12 @@ index 0000000..c0660c6
 +                             memSpec.memarchitecturespec.nbrOfDIMMsPerChannel,
 +                             tCK,
 +                             "PHY_Write_Latency_PerDIMM")),
++    phyDriveImpedance(memSpec.memtimingspec.PHY_DriveImpedance),
++    phyCrosstalk(memSpec.memtimingspec.PHY_Crosstalk),
++    phyJitter(memSpec.memtimingspec.PHY_Jitter),
++    phyMinEyeHeight(memSpec.memtimingspec.PHY_MinEyeHeight),
++    phyMinEyeWidth(memSpec.memtimingspec.PHY_MinEyeWidth),
++    phyAnalogTraining(memSpec.memtimingspec.PHY_AnalogTraining != 0),
 +    dimmsPerChannel(memSpec.memarchitecturespec.nbrOfDIMMsPerChannel),
 +    ranksPerDIMM(memSpec.memarchitecturespec.nbrOfDIMMRanks),
 +    dimmType(parseDimmType(memSpec.memarchitecturespec.dimmType)),
@@ -1231,6 +1257,111 @@ index 0000000..c0660c6
 +            if (latency != SC_ZERO_TIME)
 +                SC_REPORT_FATAL("MemSpecDDR5", "RCD_LatencyAdder must be zero for UDIMM.");
 +        }
++    }
++    auto requireNonNegative = [](double value, const char* name)
++    {
++        if (!std::isfinite(value) || value < 0.0)
++            SC_REPORT_FATAL("MemSpecDDR5",
++                            (std::string(name) + " must be nonnegative.").c_str());
++    };
++    requireNonNegative(phyDriveImpedance, "PHY_DriveImpedance");
++    requireNonNegative(phyJitter, "PHY_Jitter");
++    requireNonNegative(phyMinEyeHeight, "PHY_MinEyeHeight");
++    requireNonNegative(phyMinEyeWidth, "PHY_MinEyeWidth");
++    if (!std::isfinite(phyCrosstalk) || phyCrosstalk < 0.0 || phyCrosstalk >= 1.0)
++        SC_REPORT_FATAL("MemSpecDDR5", "PHY_Crosstalk must be between 0 and 1.");
++    if (memSpec.memtimingspec.PHY_AnalogTraining > 1)
++        SC_REPORT_FATAL("MemSpecDDR5", "PHY_AnalogTraining must be 0 or 1.");
++
++    if (phyDriveImpedance > 0.0)
++    {
++        const double vddq = memSpec.mempowerspec.vddq;
++        const uint64_t dataRate = memSpec.memarchitecturespec.dataRate;
++        if (!std::isfinite(vddq) || vddq <= 0.0)
++            SC_REPORT_FATAL(
++                "MemSpecDDR5",
++                "PHY signal integrity check requires positive VDDQ.");
++        if (dataRate == 0)
++            SC_REPORT_FATAL(
++                "MemSpecDDR5",
++                "PHY signal integrity check requires positive dataRate.");
++        const auto& impedance = memSpec.memimpedancespec;
++        const auto requireTermination = [&](bool terminated, double resistance,
++                                            const char* name)
++        {
++            if (terminated && (!std::isfinite(resistance) || resistance <= 0.0))
++                SC_REPORT_FATAL("MemSpecDDR5",
++                                (std::string(name) +
++                                 " must be positive for terminated signals.")
++                                    .c_str());
++        };
++        requireTermination(impedance.ca_termination, impedance.ca_R_eq, "ca_R_eq");
++        requireTermination(impedance.rdq_termination, impedance.rdq_R_eq, "rdq_R_eq");
++        requireTermination(impedance.rdqs_termination, impedance.rdqs_R_eq, "rdqs_R_eq");
++        requireTermination(impedance.wdq_termination, impedance.wdq_R_eq, "wdq_R_eq");
++        requireTermination(impedance.wdqs_termination, impedance.wdqs_R_eq, "wdqs_R_eq");
++
++        const double bitTime = tCK.to_seconds() / static_cast<double>(dataRate);
++        const double jitterSeconds = tCK.to_seconds() * phyJitter;
++        const double minEyeWidthSeconds = tCK.to_seconds() * phyMinEyeWidth;
++        const auto factorFor = [&](bool terminated, double resistance)
++        { return terminated ? resistance / (phyDriveImpedance + resistance) : 1.0; };
++        auto evaluate = [&](PhyLinkType link,
++                            bool firstTerminated,
++                            double firstResistance,
++                            double firstEnergy,
++                            std::optional<std::pair<bool, double>> secondTermination,
++                            double secondEnergy)
++        {
++            double factor = factorFor(firstTerminated, firstResistance);
++            double energy = firstEnergy;
++            if (secondTermination.has_value())
++            {
++                factor = std::min(factor,
++                                  factorFor(secondTermination->first,
++                                            secondTermination->second));
++                energy += secondEnergy;
++            }
++            PhySignalIntegrityMetrics metrics;
++            metrics.eyeHeightVolts = vddq * factor * (1.0 - phyCrosstalk);
++            metrics.eyeHeightMarginVolts = metrics.eyeHeightVolts - phyMinEyeHeight;
++            metrics.eyeWidthSeconds = bitTime - jitterSeconds;
++            metrics.eyeWidthMarginSeconds = metrics.eyeWidthSeconds - minEyeWidthSeconds;
++            metrics.dynamicCurrentAmps = energy / (vddq * bitTime);
++            metrics.valid =
++                metrics.eyeHeightMarginVolts >= 0.0 && metrics.eyeWidthMarginSeconds >= 0.0;
++            signalIntegrityMetrics[static_cast<std::size_t>(link)] = metrics;
++            if (!metrics.valid)
++            {
++                const char* name = link == PhyLinkType::CA
++                                       ? "CA"
++                                       : (link == PhyLinkType::Read ? "read" : "write");
++                SC_REPORT_FATAL("MemSpecDDR5",
++                                (std::string("PHY signal integrity check failed for ") +
++                                 name + " link.")
++                                    .c_str());
++            }
++        };
++        evaluate(PhyLinkType::CA,
++                 impedance.ca_termination,
++                 impedance.ca_R_eq,
++                 impedance.ca_dyn_E,
++                 std::nullopt,
++                 0.0);
++        evaluate(PhyLinkType::Read,
++                 impedance.rdq_termination,
++                 impedance.rdq_R_eq,
++                 impedance.rdq_dyn_E,
++                 std::pair<bool, double>{impedance.rdqs_termination,
++                                         impedance.rdqs_R_eq},
++                 impedance.rdqs_dyn_E);
++        evaluate(PhyLinkType::Write,
++                 impedance.wdq_termination,
++                 impedance.wdq_R_eq,
++                 impedance.wdq_dyn_E,
++                 std::pair<bool, double>{impedance.wdqs_termination,
++                                         impedance.wdqs_R_eq},
++                 impedance.wdqs_dyn_E);
 +    }
 +    if (dimmType != DimmType::LRDIMM &&
 +        (memSpec.memtimingspec.DB_ReadLatency != 0 ||
@@ -1490,13 +1621,36 @@ index 0000000..c0660c6
 +    return !allBytesEnabled(payload);
 +}
 +
++MemSpecDDR5::PhySignalIntegrityMetrics
++MemSpecDDR5::evaluateSignalIntegrity(PhyLinkType link) const
++{
++    return signalIntegrityMetrics[static_cast<std::size_t>(link)];
++}
++
++const std::vector<Command>& MemSpecDDR5::getAnalogTrainingCommands() const
++{
++    static const std::vector<Command> commands = {
++        Command(Command::MPC, Command::MPC_CSTMX),
++        Command(Command::MPC, Command::MPC_CSTMN),
++        Command(Command::MPC, Command::MPC_CATM),
++        Command(Command::MPC, Command::MPC_DQSOSCSP),
++        Command(Command::MPC, Command::MPC_DQSOSCST),
++        Command(Command::VREFCA),
++        Command(Command::VREFCS),
++        Command(Command::MRW, 0x70),
++        Command(Command::MPC, Command::MPC_ZQCST),
++        Command(Command::MPC, Command::MPC_ZQCLH),
++    };
++    return commands;
++}
++
 +} // namespace DRAMSys
 diff --git a/src/DRAMSys/configuration/memspec/MemSpecDDR5.h b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
 new file mode 100644
-index 0000000..c23e54c
+index 0000000..ab9f79a
 --- /dev/null
 +++ b/src/DRAMSys/configuration/memspec/MemSpecDDR5.h
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,189 @@
 +// Minimal DDR5 memory spec: all-bank and same-bank refresh, refresh management, and power-down.
 +
 +#ifndef MEMSPECDDR5_H
@@ -1506,6 +1660,7 @@ index 0000000..c23e54c
 +
 +#include <DRAMUtils/memspec/standards/MemSpecDDR5.h>
 +
++#include <array>
 +#include <cstddef>
 +#include <cstdint>
 +#include <string>
@@ -1531,6 +1686,22 @@ index 0000000..c23e54c
 +        DDR,
 +        SDR1,
 +        SDR2
++    };
++    enum class PhyLinkType : uint8_t
++    {
++        CA,
++        Read,
++        Write
++    };
++
++    struct PhySignalIntegrityMetrics
++    {
++        double eyeHeightVolts = 0.0;
++        double eyeHeightMarginVolts = 0.0;
++        double eyeWidthSeconds = 0.0;
++        double eyeWidthMarginSeconds = 0.0;
++        double dynamicCurrentAmps = 0.0;
++        bool valid = false;
 +    };
 +
 +    const sc_core::sc_time tRAS;
@@ -1591,6 +1762,12 @@ index 0000000..c23e54c
 +    const std::vector<sc_core::sc_time> tPHYCA;
 +    const std::vector<sc_core::sc_time> tPHYRead;
 +    const std::vector<sc_core::sc_time> tPHYWrite;
++    const double phyDriveImpedance;
++    const double phyCrosstalk;
++    const double phyJitter;
++    const double phyMinEyeHeight;
++    const double phyMinEyeWidth;
++    const bool phyAnalogTraining;
 +
 +    const uint64_t dimmsPerChannel;
 +    const uint64_t ranksPerDIMM;
@@ -1642,11 +1819,19 @@ index 0000000..c23e54c
 +    [[nodiscard]] double getQcaCommandHoldInCycles() const;
 +    [[nodiscard]] TimeInterval getQcaCommandInterval(Command command,
 +                                                    std::size_t dimmRelative) const;
-+    [[nodiscard]] TimeInterval
-+    getHostDataStrobeInterval(Command command, std::size_t dimmRelative) const;
++        [[nodiscard]] TimeInterval
++getHostDataStrobeInterval(Command command, std::size_t dimmRelative) const;
 +    [[nodiscard]] sc_core::sc_time getEcsOperationTime() const;
++    [[nodiscard]] bool signalIntegrityEnabled() const
++    {
++        return phyDriveImpedance > 0.0;
++    }
++    [[nodiscard]] bool usesAnalogTraining() const { return phyAnalogTraining; }
++    [[nodiscard]] PhySignalIntegrityMetrics evaluateSignalIntegrity(PhyLinkType link) const;
++    [[nodiscard]] const std::vector<Command>& getAnalogTrainingCommands() const;
 +
 +private:
++    std::array<PhySignalIntegrityMetrics, 3> signalIntegrityMetrics{};
 +    unsigned raaimt;
 +    unsigned raammt;
 +    unsigned raadec;
@@ -1873,7 +2058,7 @@ index 6c9627e..c064243 100644
  #ifdef USE_DRAMPOWER
      [[nodiscard]] DRAMPower::CmdType toDRAMPowerCommand() const;
 diff --git a/src/DRAMSys/controller/Controller.cpp b/src/DRAMSys/controller/Controller.cpp
-index e3c5098..e55f950 100644
+index e3c5098..752100a 100644
 --- a/src/DRAMSys/controller/Controller.cpp
 +++ b/src/DRAMSys/controller/Controller.cpp
 @@ -59,6 +59,7 @@
@@ -1901,12 +2086,28 @@ index e3c5098..e55f950 100644
      controllerID(controllerID),
      gearing(config.gearing),
      windowSizeTime(simConfig.windowSize * memSpec.tCK),
-@@ -131,6 +134,15 @@ Controller::Controller(const sc_module_name& name,
+@@ -131,6 +134,31 @@ Controller::Controller(const sc_module_name& name,
      idleTimeCollector.start();
  
      ranksNumberOfPayloads = ControllerVector<Rank, unsigned>(memSpec.ranksPerChannel);
 +    pendingModeRegisterReads =
 +        ControllerVector<Rank, std::deque<PendingModeRegisterRead>>(memSpec.ranksPerChannel);
++    analogTrainingStates =
++        ControllerVector<Rank, AnalogTrainingState>(memSpec.ranksPerChannel);
++#ifdef DDR5_SIM
++    if (const auto* ddr5Spec = dynamic_cast<const MemSpecDDR5*>(&memSpec);
++        ddr5Spec != nullptr && ddr5Spec->usesAnalogTraining())
++    {
++        analogTrainingEnabled = true;
++        analogTrainingCommands = ddr5Spec->getAnalogTrainingCommands();
++        for (unsigned rankID = 0; rankID < memSpec.ranksPerChannel; rankID++)
++        {
++            auto payload = std::make_unique<tlm_generic_payload>();
++            setUpDummy(*payload, UINT64_MAX - rankID - 1024, Rank(rankID));
++            analogTrainingStates[Rank(rankID)].payload = std::move(payload);
++        }
++    }
++#endif
 +    prechargeAllPayloads.reserve(memSpec.ranksPerChannel);
 +    for (unsigned rankID = 0; rankID < memSpec.ranksPerChannel; rankID++)
 +    {
@@ -1917,7 +2118,7 @@ index e3c5098..e55f950 100644
  
      // instantiate scheduler and command mux
      if (config.scheduler == McConfig::Scheduler::Fifo)
-@@ -309,6 +321,51 @@ void Controller::recordBufferDepth()
+@@ -309,6 +337,85 @@ void Controller::recordBufferDepth()
      }
  }
  
@@ -1948,6 +2149,40 @@ index e3c5098..e55f950 100644
 +    return ReadyCommand{pending.command, pending.trans, SC_ZERO_TIME};
 +}
 +
++void Controller::startAnalogTraining(Rank rank)
++{
++    if (!analogTrainingEnabled)
++        return;
++    auto& state = analogTrainingStates[rank];
++    if (state.state == AnalogTrainingState::State::Idle)
++        state.state = AnalogTrainingState::State::Active;
++}
++
++std::optional<ReadyCommand> Controller::getNextAnalogTrainingCommand(Rank rank)
++{
++    if (!analogTrainingEnabled)
++        return std::nullopt;
++    const auto& state = analogTrainingStates[rank];
++    if (state.state != AnalogTrainingState::State::Active ||
++        state.nextCommand >= analogTrainingCommands.size())
++        return std::nullopt;
++    return ReadyCommand{analogTrainingCommands[state.nextCommand],
++                        state.payload.get(),
++                        SC_ZERO_TIME};
++}
++
++bool Controller::isAnalogTrainingPayload(const tlm::tlm_generic_payload& trans) const
++{
++    if (!analogTrainingEnabled)
++        return false;
++    for (const auto& state : analogTrainingStates)
++    {
++        if (state.payload.get() == &trans)
++            return true;
++    }
++    return false;
++}
++
 +sc_time Controller::getResponseDelay(Command command, const tlm_generic_payload& trans) const
 +{
 +    const bool readCommand = command == Command::MRR || trans.is_read();
@@ -1969,7 +2204,34 @@ index e3c5098..e55f950 100644
  void Controller::controllerMethod()
  {
      // Compute and report BufferDepth
-@@ -362,6 +419,11 @@ void Controller::controllerMethod()
+@@ -343,8 +450,25 @@ void Controller::controllerMethod()
+     // (4) Collect all ready commands from BMs, RMs and PDMs
+     for (unsigned rankID = 0; rankID < memSpec.ranksPerChannel; rankID++)
+     {
+-        // (4.1) Check for power-down commands (PDEA/PDEP/SREFEN or PDXA/PDXP/SREFEX)
+         Rank rank = Rank(rankID);
++        if (analogTrainingEnabled &&
++            analogTrainingStates[rank].state == AnalogTrainingState::State::Active)
++        {
++            auto exitCommand = powerDownManagers[rank]->getNextCommand();
++            if (exitCommand.command != Command::NOP)
++            {
++                readyCommands.emplace_back(exitCommand);
++            }
++            else
++            {
++                auto trainingCommand = getNextAnalogTrainingCommand(rank);
++                if (trainingCommand.has_value())
++                    readyCommands.emplace_back(*trainingCommand);
++            }
++            continue;
++        }
++
++        // (4.1) Check for power-down commands (PDEA/PDEP/SREFEN or PDXA/PDXP/SREFEX)
+         auto nextCommand = powerDownManagers[rank]->getNextCommand();
+         if (nextCommand.command != Command::NOP)
+             readyCommands.emplace_back(nextCommand);
+@@ -362,6 +486,11 @@ void Controller::controllerMethod()
                  if (nextCommand.command != Command::NOP)
                      readyCommands.emplace_back(nextCommand);
              }
@@ -1981,7 +2243,15 @@ index e3c5098..e55f950 100644
          }
      }
  
-@@ -428,6 +490,17 @@ void Controller::controllerMethod()
+@@ -388,6 +517,7 @@ void Controller::controllerMethod()
+ 
+             Rank rank = ControllerExtension::getRank(*trans);
+             Bank bank = ControllerExtension::getBank(*trans);
++            const bool analogTrainingCommand = isAnalogTrainingPayload(*trans);
+ 
+             // update
+             if (command.isRankCommand())
+@@ -428,6 +558,17 @@ void Controller::controllerMethod()
                  numberOfActivates++;
              }
  
@@ -1999,7 +2269,7 @@ index e3c5098..e55f950 100644
              if (command.isCasCommand())
              {
                  numberOfCasCommands++;
-@@ -442,14 +515,8 @@ void Controller::controllerMethod()
+@@ -442,14 +583,8 @@ void Controller::controllerMethod()
                  scheduler->removeRequest(*trans);
                  manageRequests(config.thinkDelayFw);
  
@@ -2015,7 +2285,7 @@ index e3c5098..e55f950 100644
  
                  sc_time triggerTime = respQueue->getTriggerTime();
                  if (triggerTime != sc_max_time())
-@@ -457,11 +524,26 @@ void Controller::controllerMethod()
+@@ -457,11 +592,33 @@ void Controller::controllerMethod()
  
                  ranksNumberOfPayloads[rank]--; // TODO: move to a different place?
              }
@@ -2034,6 +2304,13 @@ index e3c5098..e55f950 100644
 +
 +                ranksNumberOfPayloads[rank]--;
 +            }
++            else if (analogTrainingCommand)
++            {
++                auto& state = analogTrainingStates[rank];
++                state.nextCommand++;
++                if (state.nextCommand >= analogTrainingCommands.size())
++                    state.state = AnalogTrainingState::State::Done;
++            }
              if (ranksNumberOfPayloads[rank] == 0)
                  powerDownManagers[rank]->triggerEntry();
  
@@ -2044,7 +2321,7 @@ index e3c5098..e55f950 100644
              trans->set_extension<CommandExtension>(&ext);
              iSocket->b_transport(*trans, delay);
              trans->clear_extension<CommandExtension>();
-@@ -514,6 +596,17 @@ void Controller::controllerMethod()
+@@ -514,6 +671,31 @@ void Controller::controllerMethod()
                  timeForNextTrigger = std::min(timeForNextTrigger, localTime);
          }
      }
@@ -2059,10 +2336,24 @@ index e3c5098..e55f950 100644
 +                timeForNextTrigger = std::min(timeForNextTrigger, localTime);
 +        }
 +    }
++    if (analogTrainingEnabled)
++    {
++        for (unsigned rankID = 0; rankID < memSpec.ranksPerChannel; rankID++)
++        {
++            auto nextCommand = getNextAnalogTrainingCommand(Rank(rankID));
++            if (nextCommand.has_value())
++            {
++                localTime = checker.timeToSatisfyConstraints(
++                    nextCommand->command, *nextCommand->trans, controllerID);
++                if (!(localTime == sc_time_stamp() && readyCmdBlocked))
++                    timeForNextTrigger = std::min(timeForNextTrigger, localTime);
++            }
++        }
++    }
  
      if (timeForNextTrigger != sc_max_time())
          controllerEvent.notify(timeForNextTrigger - sc_time_stamp());
-@@ -562,6 +655,13 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
+@@ -562,6 +744,13 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
          printedWarning = true;
      }
  
@@ -2076,7 +2367,7 @@ index e3c5098..e55f950 100644
      delay += trans.is_write() ? config.blockingWriteDelay : config.blockingReadDelay;
  
      DecodedAddress decodedAddress = addressDecoder.decodeAddress(trans.get_address());
-@@ -580,7 +680,7 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
+@@ -580,7 +769,7 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
      trans.set_extension<ControllerExtension>(&controllerExt);
  
      // Create dummy command for b_transport
@@ -2085,7 +2376,7 @@ index e3c5098..e55f950 100644
      trans.set_extension<CommandExtension>(&ext);
      iSocket->b_transport(trans, delay);
      trans.clear_extension<CommandExtension>();
-@@ -596,9 +696,16 @@ void Controller::manageRequests(const sc_time& delay)
+@@ -596,9 +785,16 @@ void Controller::manageRequests(const sc_time& delay)
  {
      if (transToAcquire.payload != nullptr && transToAcquire.arrival <= sc_time_stamp())
      {
@@ -2104,7 +2395,7 @@ index e3c5098..e55f950 100644
          {
              if (totalNumberOfPayloads == 0)
                  idleTimeCollector.end();
-@@ -606,6 +713,44 @@ void Controller::manageRequests(const sc_time& delay)
+@@ -606,6 +802,45 @@ void Controller::manageRequests(const sc_time& delay)
  
              transToAcquire.payload->acquire();
  
@@ -2133,6 +2424,7 @@ index e3c5098..e55f950 100644
 +                                                      memSpec.maxBurstLength,
 +                                                      Bank(0));
 +                Rank rank = Rank(decodedAddress.rank);
++                startAnalogTraining(rank);
 +                if (ranksNumberOfPayloads[rank] == 0)
 +                    powerDownManagers[rank]->triggerExit();
 +                ranksNumberOfPayloads[rank]++;
@@ -2149,8 +2441,24 @@ index e3c5098..e55f950 100644
              // The following logic assumes that transactions are naturally aligned
              const uint64_t address = transToAcquire.payload->get_address();
              const uint64_t dataLength = transToAcquire.payload->get_data_length();
+@@ -651,6 +886,7 @@ void Controller::manageRequests(const sc_time& delay)
+                                                       Bank(0));
+ 
+                 Rank rank = Rank(decodedAddress.rank);
++                startAnalogTraining(rank);
+                 if (ranksNumberOfPayloads[rank] == 0)
+                     powerDownManagers[rank]->triggerExit();
+                 ranksNumberOfPayloads[rank]++;
+@@ -667,6 +903,7 @@ void Controller::manageRequests(const sc_time& delay)
+                 for (auto* childTrans : childTranses)
+                 {
+                     Rank rank = ControllerExtension::getRank(*childTrans);
++                    startAnalogTraining(rank);
+                     if (ranksNumberOfPayloads[rank] == 0)
+                         powerDownManagers[rank]->triggerExit();
+                     ranksNumberOfPayloads[rank]++;
 diff --git a/src/DRAMSys/controller/Controller.h b/src/DRAMSys/controller/Controller.h
-index c201866..49d02f8 100644
+index c201866..ba4311c 100644
 --- a/src/DRAMSys/controller/Controller.h
 +++ b/src/DRAMSys/controller/Controller.h
 @@ -54,8 +54,10 @@
@@ -2191,7 +2499,7 @@ index c201866..49d02f8 100644
      const int controllerID;
  
      std::unique_ptr<SchedulerIF> scheduler;
-@@ -144,6 +150,14 @@ private:
+@@ -144,6 +150,30 @@ private:
      ControllerVector<Rank, std::unique_ptr<RefreshManagerIF>> refreshManagers;
      ControllerVector<Rank, std::unique_ptr<PowerDownManagerIF>> powerDownManagers;
  
@@ -2201,12 +2509,28 @@ index c201866..49d02f8 100644
 +        Command command = Command::NOP;
 +    };
 +    ControllerVector<Rank, std::deque<PendingModeRegisterRead>> pendingModeRegisterReads;
++
++    struct AnalogTrainingState
++    {
++        enum class State : uint8_t
++        {
++            Idle,
++            Active,
++            Done
++        };
++        State state = State::Idle;
++        std::size_t nextCommand = 0;
++        std::unique_ptr<tlm::tlm_generic_payload> payload;
++    };
++    ControllerVector<Rank, AnalogTrainingState> analogTrainingStates;
++    std::vector<Command> analogTrainingCommands;
++    bool analogTrainingEnabled = false;
 +    std::vector<std::unique_ptr<tlm::tlm_generic_payload>> prechargeAllPayloads;
 +
      uint64_t nextChannelPayloadIDToAppend = 1;
  
      struct PayloadAndArrival
-@@ -157,6 +171,10 @@ private:
+@@ -157,6 +187,13 @@ private:
      void processNextChildRespTrans(tlm::tlm_generic_payload* nextTransInRespQueue);
      void releaseTransaction();
      void manageRequests(const sc_core::sc_time& delay);
@@ -2214,6 +2538,9 @@ index c201866..49d02f8 100644
 +    getResponseDelay(Command command, const tlm::tlm_generic_payload& trans) const;
 +    [[nodiscard]] bool rankBanksPrecharged(Rank rank) const;
 +    [[nodiscard]] std::optional<ReadyCommand> getPendingModeRegisterReadCommand(Rank rank);
++    void startAnalogTraining(Rank rank);
++    [[nodiscard]] std::optional<ReadyCommand> getNextAnalogTrainingCommand(Rank rank);
++    [[nodiscard]] bool isAnalogTrainingPayload(const tlm::tlm_generic_payload& trans) const;
  
      sc_core::sc_event beginReqEvent, endRespEvent, controllerEvent, dataResponseEvent;
  
@@ -4749,10 +5076,10 @@ index df8cecf..9fc8d6d 100644
  gtest_discover_tests(tests_dramsys
 diff --git a/tests/ddr5/config-2rank.json b/tests/ddr5/config-2rank.json
 new file mode 100644
-index 0000000..e6f8571
+index 0000000..85af77d
 --- /dev/null
 +++ b/tests/ddr5/config-2rank.json
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,249 @@
 +{
 +    "simulation": {
 +        "addressmapping": {
@@ -4950,6 +5277,12 @@ index 0000000..e6f8571
 +                "PHY_CA_Latency": 0,
 +                "PHY_Read_Latency": 0,
 +                "PHY_Write_Latency": 0,
++                "PHY_DriveImpedance": 0.0,
++                "PHY_Crosstalk": 0.0,
++                "PHY_Jitter": 0.0,
++                "PHY_MinEyeHeight": 0.0,
++                "PHY_MinEyeWidth": 0.0,
++                "PHY_AnalogTraining": 0,
 +                "ECSc": 264,
 +                "ECSint": 1545600
 +            },
@@ -4998,10 +5331,10 @@ index 0000000..e6f8571
 +}
 diff --git a/tests/ddr5/config.json b/tests/ddr5/config.json
 new file mode 100644
-index 0000000..6cdfc88
+index 0000000..0c0cef2
 --- /dev/null
 +++ b/tests/ddr5/config.json
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,246 @@
 +{
 +    "simulation": {
 +        "addressmapping": {
@@ -5196,6 +5529,12 @@ index 0000000..6cdfc88
 +                "PHY_CA_Latency": 0,
 +                "PHY_Read_Latency": 0,
 +                "PHY_Write_Latency": 0,
++                "PHY_DriveImpedance": 0.0,
++                "PHY_Crosstalk": 0.0,
++                "PHY_Jitter": 0.0,
++                "PHY_MinEyeHeight": 0.0,
++                "PHY_MinEyeWidth": 0.0,
++                "PHY_AnalogTraining": 0,
 +                "ECSc": 264,
 +                "ECSint": 1545600
 +            },
@@ -5244,10 +5583,10 @@ index 0000000..6cdfc88
 +}
 diff --git a/tests/ddr5/ddr5-16Gbx8-4800-2rank.json b/tests/ddr5/ddr5-16Gbx8-4800-2rank.json
 new file mode 100644
-index 0000000..b322d29
+index 0000000..1fd59f4
 --- /dev/null
 +++ b/tests/ddr5/ddr5-16Gbx8-4800-2rank.json
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,172 @@
 +{
 +    "memspec": {
 +        "memoryId": "DDR5_16Gb_x8_4800B",
@@ -5381,6 +5720,12 @@ index 0000000..b322d29
 +            "PHY_CA_Latency": 0,
 +            "PHY_Read_Latency": 0,
 +            "PHY_Write_Latency": 0,
++            "PHY_DriveImpedance": 0.0,
++            "PHY_Crosstalk": 0.0,
++            "PHY_Jitter": 0.0,
++            "PHY_MinEyeHeight": 0.0,
++            "PHY_MinEyeWidth": 0.0,
++            "PHY_AnalogTraining": 0,
 +            "ECSc": 264,
 +            "ECSint": 1545600
 +        },
@@ -5416,10 +5761,10 @@ index 0000000..b322d29
 +}
 diff --git a/tests/ddr5/ddr5-16Gbx8-4800.json b/tests/ddr5/ddr5-16Gbx8-4800.json
 new file mode 100644
-index 0000000..0d717fc
+index 0000000..c7dbdf5
 --- /dev/null
 +++ b/tests/ddr5/ddr5-16Gbx8-4800.json
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,172 @@
 +{
 +    "memspec": {
 +        "memoryId": "DDR5_16Gb_x8_4800B",
@@ -5553,6 +5898,12 @@ index 0000000..0d717fc
 +            "PHY_CA_Latency": 0,
 +            "PHY_Read_Latency": 0,
 +            "PHY_Write_Latency": 0,
++            "PHY_DriveImpedance": 0.0,
++            "PHY_Crosstalk": 0.0,
++            "PHY_Jitter": 0.0,
++            "PHY_MinEyeHeight": 0.0,
++            "PHY_MinEyeWidth": 0.0,
++            "PHY_AnalogTraining": 0,
 +            "ECSc": 264,
 +            "ECSint": 1545600
 +        },
@@ -5588,10 +5939,10 @@ index 0000000..0d717fc
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..ded615e
+index 0000000..049d9fa
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,4348 @@
+@@ -0,0 +1,4621 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -6523,6 +6874,94 @@ index 0000000..ded615e
 +        tunedSpec.getIntervalOnDataStrobe(DRAMSys::Command::RD, payload);
 +    EXPECT_EQ(readStrobe.start, tunedSpec.tRL + tunedSpec.tDBReadLatency);
 +    EXPECT_EQ(readStrobe.end, tunedSpec.tRL + tunedSpec.tDBReadLatency + tBurst);
++}
++
++TEST(DDR5MemSpec, SignalIntegrityAndAnalogTrainingFields)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    DRAMSys::MemSpecDDR5 defaults(raw);
++    EXPECT_FALSE(defaults.signalIntegrityEnabled());
++    EXPECT_FALSE(defaults.usesAnalogTraining());
++    EXPECT_FALSE(
++        defaults.evaluateSignalIntegrity(DRAMSys::MemSpecDDR5::PhyLinkType::CA).valid);
++
++    auto tuned = raw;
++    tuned.memtimingspec.PHY_DriveImpedance = 50.0;
++    tuned.memtimingspec.PHY_Crosstalk = 0.1;
++    tuned.memtimingspec.PHY_Jitter = 0.2;
++    tuned.memtimingspec.PHY_MinEyeHeight = 0.4;
++    tuned.memtimingspec.PHY_MinEyeWidth = 0.1;
++    tuned.memtimingspec.PHY_AnalogTraining = 1;
++    tuned.memimpedancespec.ca_termination = true;
++    tuned.memimpedancespec.ca_R_eq = 50.0;
++    tuned.memimpedancespec.ca_dyn_E = 1.2e-12;
++    tuned.memimpedancespec.rdq_termination = true;
++    tuned.memimpedancespec.rdq_R_eq = 50.0;
++    tuned.memimpedancespec.rdq_dyn_E = 1.0e-12;
++    tuned.memimpedancespec.rdqs_termination = true;
++    tuned.memimpedancespec.rdqs_R_eq = 50.0;
++    tuned.memimpedancespec.rdqs_dyn_E = 2.0e-12;
++    tuned.memimpedancespec.wdq_termination = true;
++    tuned.memimpedancespec.wdq_R_eq = 50.0;
++    tuned.memimpedancespec.wdq_dyn_E = 3.0e-12;
++    tuned.memimpedancespec.wdqs_termination = true;
++    tuned.memimpedancespec.wdqs_R_eq = 50.0;
++    tuned.memimpedancespec.wdqs_dyn_E = 4.0e-12;
++    DRAMSys::MemSpecDDR5 memSpec(tuned);
++
++    EXPECT_TRUE(memSpec.signalIntegrityEnabled());
++    EXPECT_TRUE(memSpec.usesAnalogTraining());
++    const double vddq = tuned.mempowerspec.vddq;
++    const double tCKSeconds = memSpec.tCK.to_seconds();
++    const double bitTime =
++        tCKSeconds / static_cast<double>(tuned.memarchitecturespec.dataRate);
++    const double expectedEyeHeight = vddq * 0.5 * (1.0 - 0.1);
++    const double expectedEyeWidth = bitTime - tCKSeconds * 0.2;
++
++    const auto ca = memSpec.evaluateSignalIntegrity(DRAMSys::MemSpecDDR5::PhyLinkType::CA);
++    EXPECT_TRUE(ca.valid);
++    EXPECT_NEAR(ca.eyeHeightVolts, expectedEyeHeight, 1e-12);
++    EXPECT_NEAR(ca.eyeHeightMarginVolts, expectedEyeHeight - 0.4, 1e-12);
++    EXPECT_NEAR(ca.eyeWidthSeconds, expectedEyeWidth, 1e-15);
++    EXPECT_NEAR(ca.eyeWidthMarginSeconds, expectedEyeWidth - tCKSeconds * 0.1, 1e-15);
++    EXPECT_NEAR(ca.dynamicCurrentAmps, 1.2e-12 / (vddq * bitTime), 1e-12);
++
++    const auto read = memSpec.evaluateSignalIntegrity(DRAMSys::MemSpecDDR5::PhyLinkType::Read);
++    EXPECT_TRUE(read.valid);
++    EXPECT_NEAR(read.eyeHeightVolts, expectedEyeHeight, 1e-12);
++    EXPECT_NEAR(read.dynamicCurrentAmps, (1.0e-12 + 2.0e-12) / (vddq * bitTime), 1e-12);
++
++    const auto write = memSpec.evaluateSignalIntegrity(DRAMSys::MemSpecDDR5::PhyLinkType::Write);
++    EXPECT_TRUE(write.valid);
++    EXPECT_NEAR(write.eyeHeightVolts, expectedEyeHeight, 1e-12);
++    EXPECT_NEAR(write.dynamicCurrentAmps, (3.0e-12 + 4.0e-12) / (vddq * bitTime), 1e-12);
++
++    auto unterminated = tuned;
++    unterminated.memimpedancespec.ca_termination = false;
++    DRAMSys::MemSpecDDR5 unterminatedSpec(unterminated);
++    const auto unterminatedCa =
++        unterminatedSpec.evaluateSignalIntegrity(DRAMSys::MemSpecDDR5::PhyLinkType::CA);
++    EXPECT_NEAR(unterminatedCa.eyeHeightVolts, vddq * (1.0 - 0.1), 1e-12);
++
++    const auto& training = memSpec.getAnalogTrainingCommands();
++    ASSERT_EQ(training.size(), 10U);
++    EXPECT_EQ(static_cast<uint8_t>(training[0]), static_cast<uint8_t>(DRAMSys::Command::MPC));
++    EXPECT_EQ(training[0].getOpcode(), DRAMSys::Command::MPC_CSTMX);
++    EXPECT_EQ(training[1].getOpcode(), DRAMSys::Command::MPC_CSTMN);
++    EXPECT_EQ(training[2].getOpcode(), DRAMSys::Command::MPC_CATM);
++    EXPECT_EQ(training[3].getOpcode(), DRAMSys::Command::MPC_DQSOSCSP);
++    EXPECT_EQ(training[4].getOpcode(), DRAMSys::Command::MPC_DQSOSCST);
++    EXPECT_EQ(static_cast<uint8_t>(training[5]),
++              static_cast<uint8_t>(DRAMSys::Command::VREFCA));
++    EXPECT_EQ(static_cast<uint8_t>(training[6]),
++              static_cast<uint8_t>(DRAMSys::Command::VREFCS));
++    EXPECT_EQ(static_cast<uint8_t>(training[7]), static_cast<uint8_t>(DRAMSys::Command::MRW));
++    EXPECT_EQ(training[7].getOpcode(), 0x70);
++    EXPECT_EQ(training[8].getOpcode(), DRAMSys::Command::MPC_ZQCST);
++    EXPECT_EQ(training[9].getOpcode(), DRAMSys::Command::MPC_ZQCLH);
 +}
 +
 +TEST(DDR5MemSpec, PhyHostIntervalIncludesRcdAndDataBufferDelay)
@@ -7513,6 +7952,68 @@ index 0000000..ded615e
 +    EXPECT_DEATH(
 +        constructChecker(launchSpec, defaultMcConfig()),
 +        "PHY_Write_Latency requires write data to launch before the write command");
++}
++
++TEST_F(DDR5DeathTest, SignalIntegrityAndTrainingConfigStops)
++{
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    const auto& raw =
++        std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++
++    auto valid = raw;
++    valid.memtimingspec.PHY_DriveImpedance = 50.0;
++    valid.memtimingspec.PHY_Crosstalk = 0.1;
++    valid.memtimingspec.PHY_Jitter = 0.1;
++    valid.memtimingspec.PHY_MinEyeHeight = 0.4;
++    valid.memtimingspec.PHY_MinEyeWidth = 0.1;
++    valid.memtimingspec.PHY_AnalogTraining = 1;
++    valid.memimpedancespec.ca_termination = true;
++    valid.memimpedancespec.ca_R_eq = 50.0;
++    valid.memimpedancespec.ca_dyn_E = 1e-12;
++    valid.memimpedancespec.rdq_termination = true;
++    valid.memimpedancespec.rdq_R_eq = 50.0;
++    valid.memimpedancespec.rdq_dyn_E = 1e-12;
++    valid.memimpedancespec.rdqs_termination = true;
++    valid.memimpedancespec.rdqs_R_eq = 50.0;
++    valid.memimpedancespec.rdqs_dyn_E = 1e-12;
++    valid.memimpedancespec.wdq_termination = true;
++    valid.memimpedancespec.wdq_R_eq = 50.0;
++    valid.memimpedancespec.wdq_dyn_E = 1e-12;
++    valid.memimpedancespec.wdqs_termination = true;
++    valid.memimpedancespec.wdqs_R_eq = 50.0;
++    valid.memimpedancespec.wdqs_dyn_E = 1e-12;
++
++    auto badDrive = raw;
++    badDrive.memtimingspec.PHY_DriveImpedance = -1.0;
++    EXPECT_DEATH(constructMemSpec(badDrive), "PHY_DriveImpedance must be nonnegative");
++
++    auto badCrosstalk = raw;
++    badCrosstalk.memtimingspec.PHY_Crosstalk = 1.0;
++    EXPECT_DEATH(constructMemSpec(badCrosstalk), "PHY_Crosstalk must be between 0 and 1");
++
++    auto badJitter = raw;
++    badJitter.memtimingspec.PHY_Jitter = -0.1;
++    EXPECT_DEATH(constructMemSpec(badJitter), "PHY_Jitter must be nonnegative");
++
++    auto badTraining = raw;
++    badTraining.memtimingspec.PHY_AnalogTraining = 2;
++    EXPECT_DEATH(constructMemSpec(badTraining), "PHY_AnalogTraining must be 0 or 1");
++
++    auto badTermination = valid;
++    badTermination.memimpedancespec.ca_R_eq = 0.0;
++    EXPECT_DEATH(constructMemSpec(badTermination),
++                 "ca_R_eq must be positive for terminated signals");
++
++    auto badEyeHeight = valid;
++    badEyeHeight.memtimingspec.PHY_MinEyeHeight = 2.0;
++    EXPECT_DEATH(constructMemSpec(badEyeHeight),
++                 "PHY signal integrity check failed for CA link");
++
++    auto badEyeWidth = valid;
++    badEyeWidth.memtimingspec.PHY_Jitter = 0.45;
++    EXPECT_DEATH(constructMemSpec(badEyeWidth),
++                 "PHY signal integrity check failed for CA link");
 +}
 +
 +TEST_F(DDR5DeathTest, ModeCommandsRequireAllBanksIdle)
@@ -9937,6 +10438,129 @@ index 0000000..ded615e
 +
 +    sqlite3_close(db);
 +    std::filesystem::remove(databasePath);
++}
++
++TEST_F(DDR5SimulationTest, AnalogTrainingRunsBeforeFirstRankAccess)
++{
++    using sc_core::SC_NS;
++    using sc_core::SC_US;
++    using sc_core::sc_time;
++
++    constexpr const char* databasePath = "ddr5-analog-training.tdb";
++    std::filesystem::remove(databasePath);
++
++    DRAMSys::Config::Configuration config =
++        DRAMSys::Config::from_path("ddr5/config-2rank.json");
++    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::NoRefresh;
++    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::NoPowerDown;
++    config.mcconfig.RefreshManagement = false;
++    config.simconfig.DatabaseRecording = true;
++    config.simconfig.PowerAnalysis = false;
++    config.simulationid = "ddr5-analog-training";
++    auto& raw = std::get<DRAMUtils::MemSpec::MemSpecDDR5>(config.memspec.getVariant());
++    raw.memtimingspec.PHY_DriveImpedance = 50.0;
++    raw.memtimingspec.PHY_Crosstalk = 0.1;
++    raw.memtimingspec.PHY_Jitter = 0.1;
++    raw.memtimingspec.PHY_MinEyeHeight = 0.3;
++    raw.memtimingspec.PHY_MinEyeWidth = 0.1;
++    raw.memtimingspec.PHY_AnalogTraining = 1;
++    raw.memimpedancespec.ca_termination = true;
++    raw.memimpedancespec.ca_R_eq = 50.0;
++    raw.memimpedancespec.rdq_termination = true;
++    raw.memimpedancespec.rdq_R_eq = 50.0;
++    raw.memimpedancespec.rdqs_termination = true;
++    raw.memimpedancespec.rdqs_R_eq = 50.0;
++    raw.memimpedancespec.wdq_termination = true;
++    raw.memimpedancespec.wdq_R_eq = 50.0;
++    raw.memimpedancespec.wdqs_termination = true;
++    raw.memimpedancespec.wdqs_R_eq = 50.0;
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    EXPECT_TRUE(memSpec.usesAnalogTraining());
++
++    const sc_time limit(5, SC_US);
++    {
++        DRAMSys::DRAMSys dramsys("DDR5AnalogTrainingSimulation", config);
++        DRAMSys::PhysicalStorage storage(dramsys.memorySize());
++        dramsys.setBackingStore(storage.data());
++        DRAMSys::MemoryManager memoryManager(true);
++        Ddr5SequenceInitiator initiator("initiator", memoryManager);
++        initiator.iSocket.bind(dramsys.tSocket);
++
++        Ddr5InitiatorRequest read;
++        read.startTime = sc_time(0, SC_NS);
++        read.address = 1ULL << 33;
++        initiator.append(read);
++
++        sc_core::sc_start(limit);
++        EXPECT_TRUE(initiator.completed);
++        EXPECT_TRUE(initiator.allOk);
++        EXPECT_EQ(initiator.responseTimes.size(), 1U);
++        EXPECT_LT(sc_core::sc_time_stamp(), limit);
++    }
++
++    sqlite3* db = nullptr;
++    ASSERT_EQ(sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
++    struct StrobeRow
++    {
++        std::string name;
++        long long begin;
++        int rank;
++    };
++    std::vector<StrobeRow> rows;
++    {
++        sqlite3_stmt* statement = nullptr;
++        ASSERT_EQ(sqlite3_prepare_v2(
++                      db,
++                      "SELECT c.name, cs.begin, cs.rank FROM command_strobes cs "
++                      "JOIN commands c ON c.id = cs.command_id "
++                      "ORDER BY cs.begin, cs.id",
++                      -1,
++                      &statement,
++                      nullptr),
++                  SQLITE_OK);
++        while (statement != nullptr && sqlite3_step(statement) == SQLITE_ROW)
++        {
++            const auto* name = sqlite3_column_text(statement, 0);
++            rows.push_back({name != nullptr ? reinterpret_cast<const char*>(name) : "",
++                            sqlite3_column_int64(statement, 1),
++                            sqlite3_column_int(statement, 2)});
++        }
++        sqlite3_finalize(statement);
++    }
++    sqlite3_close(db);
++    std::filesystem::remove(databasePath);
++
++    auto isTraining = [](const std::string& name)
++    {
++        return name == "MPC" || name == "MRW" || name == "VREFCA" || name == "VREFCS";
++    };
++    std::vector<std::string> trainingNames;
++    bool foundRank1Act = false;
++    long long firstActBegin = 0;
++    for (const StrobeRow& row : rows)
++    {
++        if (isTraining(row.name))
++        {
++            EXPECT_EQ(row.rank, 1) << "training command " << row.name;
++            trainingNames.push_back(row.name);
++        }
++        if (row.name == "ACT" && row.rank == 1 && !foundRank1Act)
++        {
++            foundRank1Act = true;
++            firstActBegin = row.begin;
++        }
++    }
++    EXPECT_TRUE(foundRank1Act);
++    const std::vector<std::string> expectedTraining = {
++        "MPC", "MPC", "MPC", "MPC", "MPC",
++        "VREFCA", "VREFCS", "MRW", "MPC", "MPC"};
++    EXPECT_EQ(trainingNames, expectedTraining);
++    for (const StrobeRow& row : rows)
++    {
++        if (isTraining(row.name))
++            EXPECT_LT(row.begin, firstActBegin)
++                << "training command " << row.name << " after ACT";
++    }
 +}
 +
 +// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

@@ -337,12 +337,40 @@ bridge and SoC smoke tests still use DDR4.
     checked too. A `PHY_Write_Latency` that would make write data leave before
     the write command stops with an error.
 
-Electrical signal integrity (voltage, current, drive strength, termination,
-crosstalk, jitter, eye margin, and analog training), on-die ECC error
-reporting and transparency registers, RCD parity/error handling, and fine
-output delay are out of scope. The checker is still not a full JEDEC DDR5
-timing model. The patch's DDR5 unit tests cover each of the timing groups
-above.
+- Behavioral signal integrity and analog training:
+  - `PHY_DriveImpedance`, `PHY_Crosstalk`, `PHY_Jitter`, `PHY_MinEyeHeight`,
+    `PHY_MinEyeWidth`, and `PHY_AnalogTraining` default to 0. A positive
+    `PHY_DriveImpedance` enables the signal-integrity check;
+    `PHY_AnalogTraining = 1` enables the training sequence. The provided
+    configs set all six fields to 0.
+  - For a terminated pin group, the drive/termination divider factor is
+    `R_eq / (PHY_DriveImpedance + R_eq)`; an unterminated group has factor 1.
+    CA uses the `ca` fields, read uses `rdq`/`rdqs`, and write uses
+    `wdq`/`wdqs`. Each terminated group used by the check needs positive
+    `R_eq`.
+  - Eye height is `vddq * min(group factors) * (1 - PHY_Crosstalk)` volts.
+    Eye width is `bitTime - tCK * PHY_Jitter` seconds, with
+    `bitTime = tCK / dataRate`. Margins subtract `PHY_MinEyeHeight` and
+    `tCK * PHY_MinEyeWidth`. Dynamic current is the sum of the group's
+    `*_dyn_E` values divided by `vddq * bitTime`. The constructor stops with
+    `PHY signal integrity check failed for <CA|read|write> link.` if an
+    enabled margin is negative. `MemSpecDDR5::evaluateSignalIntegrity` exposes
+    the computed metrics.
+  - With `PHY_AnalogTraining = 1`, the controller sends a fixed 10-command
+    sequence once per rank before the first request on that rank: `MPC_CSTMX`,
+    `MPC_CSTMN`, `MPC_CATM`, `MPC_DQSOSCSP`, `MPC_DQSOSCST`, `VREFCA`,
+    `VREFCS`, `MRW` (opcode/address `0x70`), `MPC_ZQCST`, and `MPC_ZQCLH`.
+    Normal traffic, refresh, and power-down for that rank wait until training
+    finishes, and existing checker timing applies to every training command.
+    The blocking `b_transport` path does not run the training sequence.
+
+IBIS/SPICE simulation, waveforms, BER analysis, adaptive eye or Vref search,
+on-die ECC error reporting and transparency registers, RCD parity/error
+handling, and fine output delay are out of scope. The signal-integrity model
+is a static per-link formula and the training model is a fixed deterministic
+sequence; neither is a sign-off electrical simulation. The checker is still
+not a full JEDEC DDR5 timing model. The patch's DDR5 unit tests cover each of
+the timing groups above.
 
 ## Files
 
@@ -383,22 +411,24 @@ above.
   timings (`ECSc`, `ECSint`), PHY timing fields (`PHY_CA_Latency`,
   `PHY_Read_Latency`, `PHY_Write_Latency` all zero), and the RCD/DIMM fields
   (`UDIMM`, one DIMM per channel, zero RCD and DB latency, automatic module die
-  limits).
+  limits, and zero signal-integrity and analog-training fields).
 - `configs/ddr5-bridge-smoke-phy.json`: minimal DDR5 bridge test config with
   nonzero PHY delays. It uses `configs/ddr5-16Gbx8-4800-phy.json` and reuses
   `fr_fcfs.json`.
 - `configs/ddr5-16Gbx8-4800-phy.json`: DDR5-4800 16Gb x8 memspec copy with
-  `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, and `PHY_Write_Latency = 6`.
+  `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, and `PHY_Write_Latency = 6`,
+  with signal-integrity and analog-training fields set to 0.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
-  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, controller MRR handling and
-  strict command mux MRR ordering, and their tests (including a two-rank config
-  and address map), enables
+  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, controller MRR handling,
+  strict command mux MRR ordering, behavioral signal integrity, per-rank
+  analog training, and their tests (including a two-rank config and address
+  map), enables
   `DDR5_SIM`, pins DRAMPower to a commit with the DDR5 `SREFEX` interface
   pattern fix, and adds a CMake patch
-  script that adds the DDR5 timing fields, including on-die ECC and PHY timing
-  fields, to the fetched DRAMUtils v1.16.0 `MemSpecDDR5` header and splits the
-  timing spec JSON field list.
+  script that adds the DDR5 timing fields, including on-die ECC, PHY timing,
+  signal-integrity, and analog-training fields, to the fetched DRAMUtils
+  v1.16.0 `MemSpecDDR5` header and splits the timing spec JSON field list.
 
 ## Bridge test
 
