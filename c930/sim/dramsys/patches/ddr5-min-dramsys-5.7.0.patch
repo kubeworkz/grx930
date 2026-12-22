@@ -379,7 +379,7 @@ index 5fad502..7f32b71 100644
  
  target_link_libraries(dramsys
 diff --git a/src/DRAMSys/DRAMSys.cpp b/src/DRAMSys/DRAMSys.cpp
-index 98d28d7..439c597 100644
+index 98d28d7..b17eb68 100644
 --- a/src/DRAMSys/DRAMSys.cpp
 +++ b/src/DRAMSys/DRAMSys.cpp
 @@ -38,6 +38,7 @@
@@ -430,7 +430,7 @@ index 98d28d7..439c597 100644
      }
  }
  
-@@ -149,13 +154,16 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
+@@ -149,13 +154,19 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
      simConfig(std::make_unique<SimConfig>(simconfig)),
      mcConfig(std::make_unique<McConfig>(mcconfig)),
      addressDecoder(std::make_unique<AddressDecoder>(addressmapping)),
@@ -447,11 +447,14 @@ index 98d28d7..439c597 100644
 -    database(simid + ".tdb"),
 -    databaseRecorder(database),
 +    checker(createChecker(*memSpec, *mcConfig)),
-+    phy(std::make_unique<Phy>("Phy", simconfig.efficiencyMode, memSpec->numberOfChannels)),
++    phy(std::make_unique<Phy>("Phy",
++                              simconfig.efficiencyMode,
++                              memSpec->numberOfChannels,
++                              *memSpec)),
      stats(*this)
  {
      printLogo();
-@@ -170,7 +178,11 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
+@@ -170,7 +181,11 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
          SC_REPORT_FATAL("DRAMSys", "AddressDecoder configuration not plausible!");
      }
  
@@ -464,7 +467,17 @@ index 98d28d7..439c597 100644
  
      // Setup the debug manager:
      setupDebugManager(simConfig->simulationName);
-@@ -200,6 +212,7 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
+@@ -192,7 +207,8 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
+                                          *memSpec,
+                                          *simConfig,
+                                          *addressDecoder,
+-                                         *checker));
++                                         *checker,
++                                         *phy));
+     }
+ 
+     // Create DRAMPowerAdapters
+@@ -200,6 +216,7 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
      if (simConfig->powerAnalysis)
      {
          createDRAMPowers(memspec);
@@ -472,7 +485,7 @@ index 98d28d7..439c597 100644
      }
  #endif
  
-@@ -208,75 +221,86 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
+@@ -208,75 +225,86 @@ DRAMSys::DRAMSys(const sc_core::sc_module_name& name,
      for (unsigned i = 0; i < memSpec->numberOfChannels; i++)
      {
          // Arbiter <--> Controller
@@ -626,7 +639,7 @@ index 98d28d7..439c597 100644
  }
  
  DRAMSys::~DRAMSys() = default;
-@@ -358,6 +382,20 @@ void DRAMSys::createDRAMPowers(
+@@ -358,6 +386,20 @@ void DRAMSys::createDRAMPowers(
                  using T = std::decay_t<decltype(var)>;
                  if constexpr (StandardMapping::has_PowerType_v<T>)
                  {
@@ -647,7 +660,7 @@ index 98d28d7..439c597 100644
  
                      using Impl = typename StandardMapping::Mapping<T>::PowerType;
                      return std::make_unique<DRAMPowerAdapter>(
-@@ -365,7 +403,7 @@ void DRAMSys::createDRAMPowers(
+@@ -365,7 +407,7 @@ void DRAMSys::createDRAMPowers(
                          Impl(var, drampowerSimConfig),
                          *simConfig,
                          *memSpec,
@@ -656,7 +669,7 @@ index 98d28d7..439c597 100644
                  }
                  SC_REPORT_FATAL("DRAMSys", "Standard does not support the power analysis");
                  return nullptr;
-@@ -390,25 +428,61 @@ void DRAMSys::createDRAMPowers(
+@@ -390,25 +432,61 @@ void DRAMSys::createDRAMPowers(
  #endif
  }
  
@@ -722,7 +735,7 @@ index 98d28d7..439c597 100644
  {
      std::unique_ptr<CheckerIF> checker;
  
-@@ -456,7 +530,8 @@ std::unique_ptr<CheckerIF> DRAMSys::createChecker(MemSpec const& memSpec)
+@@ -456,7 +534,8 @@ std::unique_ptr<CheckerIF> DRAMSys::createChecker(MemSpec const& memSpec)
  #ifdef DDR5_SIM
      else if (memSpec.memoryType == DRAMUtils::MemSpec::MemSpecDDR5::id)
      {
@@ -1839,29 +1852,53 @@ index 6c9627e..c064243 100644
  #ifdef USE_DRAMPOWER
      [[nodiscard]] DRAMPower::CmdType toDRAMPowerCommand() const;
 diff --git a/src/DRAMSys/controller/Controller.cpp b/src/DRAMSys/controller/Controller.cpp
-index e3c5098..e827efd 100644
+index e3c5098..8a551e5 100644
 --- a/src/DRAMSys/controller/Controller.cpp
 +++ b/src/DRAMSys/controller/Controller.cpp
-@@ -428,6 +428,18 @@ void Controller::controllerMethod()
+@@ -59,6 +59,7 @@
+ #include "DRAMSys/controller/scheduler/SchedulerGrpFrFcfs.h"
+ #include "DRAMSys/controller/scheduler/SchedulerGrpFrFcfsWm.h"
+ #include "DRAMSys/ecc/InlineEcc.h"
++#include "DRAMSys/simulation/Phy.h"
+ #include "DRAMSys/statistics/Stat.h"
+ 
+ #include "DRAMSys/controller/checker/CheckerDDR3.h"    // IWYU pragma: keep
+@@ -102,13 +103,15 @@ Controller::Controller(const sc_module_name& name,
+                        const MemSpec& memSpec,
+                        const SimConfig& simConfig,
+                        const AddressDecoder& addressDecoder,
+-                       CheckerIF& checker) :
++                       CheckerIF& checker,
++                       const Phy& phy) :
+     sc_module(name),
+     config(config),
+     memSpec(memSpec),
+     simConfig(simConfig),
+     addressDecoder(addressDecoder),
+     checker(checker),
++    phy(phy),
+     controllerID(controllerID),
+     gearing(config.gearing),
+     windowSizeTime(simConfig.windowSize * memSpec.tCK),
+@@ -428,6 +431,17 @@ void Controller::controllerMethod()
                  numberOfActivates++;
              }
  
 +            sc_time commandDelay = config.phyDelayFw;
 +#ifdef DDR5_SIM
 +            const auto* ddr5Spec = dynamic_cast<const MemSpecDDR5*>(&memSpec);
-+            sc_time ddr5RcdDelay = SC_ZERO_TIME;
 +            if (ddr5Spec != nullptr)
 +            {
 +                const std::size_t dimmRelative =
 +                    static_cast<std::size_t>(rank) / ddr5Spec->ranksPerDIMM;
-+                ddr5RcdDelay = ddr5Spec->tRCDLatency[dimmRelative];
-+                commandDelay = ddr5Spec->tPHYCA[dimmRelative] + ddr5RcdDelay;
++                // The Phy block adds the per-DIMM PHY command delay on the transport path.
++                commandDelay = ddr5Spec->tRCDLatency[dimmRelative];
 +            }
 +#endif
              if (command.isCasCommand())
              {
                  numberOfCasCommands++;
-@@ -442,14 +454,23 @@ void Controller::controllerMethod()
+@@ -442,14 +456,20 @@ void Controller::controllerMethod()
                  scheduler->removeRequest(*trans);
                  manageRequests(config.thinkDelayFw);
  
@@ -1880,20 +1917,17 @@ index e3c5098..e827efd 100644
 +#ifdef DDR5_SIM
 +                if (ddr5Spec != nullptr)
 +                {
-+                    const std::size_t dimmRelative =
-+                        static_cast<std::size_t>(rank) / ddr5Spec->ranksPerDIMM;
-+                    const TimeInterval hostInterval =
-+                        ddr5Spec->getHostDataStrobeInterval(command, dimmRelative);
-+                    responseDelay = hostInterval.end + config.thinkDelayBw;
++                    responseDelay =
++                        phy.getHostDataStrobeInterval(command, *trans).end + config.thinkDelayBw;
 +                    if (!trans->is_read())
-+                        responseDelay += ddr5Spec->tPHYWrite[dimmRelative];
++                        responseDelay += phy.getPhyWriteDelay(*trans);
 +                }
 +#endif
 +                respQueue->insertPayload(trans, sc_time_stamp() + responseDelay);
  
                  sc_time triggerTime = respQueue->getTriggerTime();
                  if (triggerTime != sc_max_time())
-@@ -460,8 +481,8 @@ void Controller::controllerMethod()
+@@ -460,8 +480,8 @@ void Controller::controllerMethod()
              if (ranksNumberOfPayloads[rank] == 0)
                  powerDownManagers[rank]->triggerEntry();
  
@@ -1904,7 +1938,7 @@ index e3c5098..e827efd 100644
              trans->set_extension<CommandExtension>(&ext);
              iSocket->b_transport(*trans, delay);
              trans->clear_extension<CommandExtension>();
-@@ -580,7 +601,8 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
+@@ -580,7 +600,8 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
      trans.set_extension<ControllerExtension>(&controllerExt);
  
      // Create dummy command for b_transport
@@ -1914,6 +1948,37 @@ index e3c5098..e827efd 100644
      trans.set_extension<CommandExtension>(&ext);
      iSocket->b_transport(trans, delay);
      trans.clear_extension<CommandExtension>();
+diff --git a/src/DRAMSys/controller/Controller.h b/src/DRAMSys/controller/Controller.h
+index c201866..6ac0f66 100644
+--- a/src/DRAMSys/controller/Controller.h
++++ b/src/DRAMSys/controller/Controller.h
+@@ -64,6 +64,8 @@
+ namespace DRAMSys
+ {
+ 
++class Phy;
++
+ class Controller : public sc_core::sc_module,
+                    public Serialize,
+                    public Deserialize,
+@@ -80,7 +82,8 @@ public:
+                const MemSpec& memSpec,
+                const SimConfig& simConfig,
+                const AddressDecoder& addressDecoder,
+-               CheckerIF& checker);
++               CheckerIF& checker,
++               const Phy& phy);
+ 
+     [[nodiscard]] bool idle() const { return totalNumberOfPayloads == 0; }
+ 
+@@ -117,6 +120,7 @@ private:
+     const AddressDecoder& addressDecoder;
+ 
+     CheckerIF& checker;
++    const Phy& phy;
+     const int controllerID;
+ 
+     std::unique_ptr<SchedulerIF> scheduler;
 diff --git a/src/DRAMSys/controller/checker/CheckerDDR3.cpp b/src/DRAMSys/controller/checker/CheckerDDR3.cpp
 index 8de30bd..4bcc197 100644
 --- a/src/DRAMSys/controller/checker/CheckerDDR3.cpp
@@ -4101,7 +4166,7 @@ index 394ed10..d2d793b 100644
  #endif
  
 diff --git a/src/DRAMSys/simulation/Phy.cpp b/src/DRAMSys/simulation/Phy.cpp
-index faa7421..19f23b3 100644
+index faa7421..9f5a7d6 100644
 --- a/src/DRAMSys/simulation/Phy.cpp
 +++ b/src/DRAMSys/simulation/Phy.cpp
 @@ -31,6 +31,7 @@
@@ -4112,16 +4177,34 @@ index faa7421..19f23b3 100644
   */
  
  #include "Phy.h"
-@@ -38,42 +39,68 @@
+@@ -38,42 +39,155 @@
  #include <DRAMSys/common/MemoryManager.h>
  #include <DRAMSys/common/dramExtensions.h>
  
 +#include <string>
 +#include <utility>
 +
++#ifdef DDR5_SIM
++#include <DRAMSys/configuration/memspec/MemSpecDDR5.h>
++#endif
++
  namespace DRAMSys
  {
  
++#ifdef DDR5_SIM
++namespace
++{
++std::size_t getDimmRelative(const MemSpecDDR5& ddr5Spec,
++                            const tlm::tlm_generic_payload& trans)
++{
++    const auto* controllerExt = trans.get_extension<ControllerExtension>();
++    const std::size_t rank =
++        controllerExt != nullptr ? static_cast<std::size_t>(controllerExt->getRank()) : 0U;
++    return rank / ddr5Spec.ranksPerDIMM;
++}
++} // namespace
++#endif
++
 +void Phy::sanityCheckChannelMapping() {
 +    // logical channels must not be mapped to non-existing physical channels
 +    for (int logicalChannel = 0; logicalChannel < numberOfChannels; ++logicalChannel)
@@ -4155,13 +4238,26 @@ index faa7421..19f23b3 100644
  };
  
 -void Phy::b_transport(int id, tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
-+int Phy::getPhysicalChannel(int logicalChannel) const
++Phy::Phy(sc_core::sc_module_name const& name,
++         bool channelMappingActive,
++         int numberOfChannels,
++         const MemSpec& memSpec,
++         ChannelMapping::IdMappingFunc idMappingFunc) :
++    Phy(name, channelMappingActive, numberOfChannels, std::move(idMappingFunc))
  {
 -    if (channelMappingActive)
 -    {
 -        iSocket[idMappingFunc(id)]->b_transport(trans, delay);
 -    }
 -    else
++    this->memSpec = &memSpec;
++#ifdef DDR5_SIM
++    ddr5Spec = dynamic_cast<const MemSpecDDR5*>(&memSpec);
++#endif
++}
++
++int Phy::getPhysicalChannel(int logicalChannel) const
++{
 +    return channelMappingActive ? idMappingFunc(logicalChannel) : logicalChannel;
 +}
 +
@@ -4176,9 +4272,65 @@ index faa7421..19f23b3 100644
 +    return false;
 +}
 +
++sc_core::sc_time Phy::getPhyCommandDelay(const tlm::tlm_generic_payload& trans) const
++{
++#ifdef DDR5_SIM
++    if (ddr5Spec != nullptr)
++        return ddr5Spec->getPhyCommandDelay(getDimmRelative(*ddr5Spec, trans));
++#else
++    static_cast<void>(trans);
++#endif
++    return sc_core::SC_ZERO_TIME;
++}
++
++sc_core::sc_time Phy::getPhyReadDelay(const tlm::tlm_generic_payload& trans) const
++{
++#ifdef DDR5_SIM
++    if (ddr5Spec != nullptr)
++        return ddr5Spec->getPhyReadDelay(getDimmRelative(*ddr5Spec, trans));
++#else
++    static_cast<void>(trans);
++#endif
++    return sc_core::SC_ZERO_TIME;
++}
++
++sc_core::sc_time Phy::getPhyWriteDelay(const tlm::tlm_generic_payload& trans) const
++{
++#ifdef DDR5_SIM
++    if (ddr5Spec != nullptr)
++        return ddr5Spec->getPhyWriteDelay(getDimmRelative(*ddr5Spec, trans));
++#else
++    static_cast<void>(trans);
++#endif
++    return sc_core::SC_ZERO_TIME;
++}
++
++TimeInterval
++Phy::getHostDataStrobeInterval(Command command,
++                               const tlm::tlm_generic_payload& trans) const
++{
++#ifdef DDR5_SIM
++    if (ddr5Spec != nullptr)
++        return ddr5Spec->getHostDataStrobeInterval(command, getDimmRelative(*ddr5Spec, trans));
++#endif
++    if (memSpec != nullptr)
++        return memSpec->getIntervalOnDataStrobe(command, trans);
++    return {};
++}
++
 +void Phy::b_transport(int id, tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
 +{
++    const auto* commandExt = trans.get_extension<CommandExtension>();
++    const bool readCommand =
++        commandExt != nullptr
++            ? (commandExt->command == Command::RD || commandExt->command == Command::RDA)
++            : trans.is_read();
++
++    // The command delay applies to every transaction; read data also crosses the return path.
++    delay += getPhyCommandDelay(trans);
 +    iSocket[getPhysicalChannel(id)]->b_transport(trans, delay);
++    if (readCommand)
++        delay += getPhyReadDelay(trans);
  
      trans.set_response_status(tlm::TLM_OK_RESPONSE);
  }
@@ -4196,7 +4348,7 @@ index faa7421..19f23b3 100644
  
  } // namespace DRAMSys
 diff --git a/src/DRAMSys/simulation/Phy.h b/src/DRAMSys/simulation/Phy.h
-index 942add6..f6248d5 100644
+index 942add6..6722cb0 100644
 --- a/src/DRAMSys/simulation/Phy.h
 +++ b/src/DRAMSys/simulation/Phy.h
 @@ -31,6 +31,7 @@
@@ -4207,20 +4359,23 @@ index 942add6..f6248d5 100644
   */
  
  #ifndef PHY_H
-@@ -38,6 +39,9 @@
+@@ -38,6 +39,10 @@
  
  #include <DRAMSys/configuration/memspec/MemSpec.h>
  #include <DRAMSys/controller/Command.h>
 +#include <DRAMSys/simulation/SimConfig.h>
 +
++#include <cstddef>
 +#include <functional>
  
  #include <systemc>
  #include <tlm>
-@@ -47,25 +51,52 @@
+@@ -47,25 +52,77 @@
  namespace DRAMSys
  {
  
++class MemSpecDDR5;
++
 +namespace ChannelMapping
 +{
 +    using IdMappingFunc = std::function<int(int)>;
@@ -4230,11 +4385,12 @@ index 942add6..f6248d5 100644
 +    inline IdMappingFunc LPDDR6EfficiencyModeMapping = [](int id) { return id - id % 2; };
 +}
 +
-+// Routes the commands of each logical channel (controller) to a physical channel (DRAM).
++// Routes the commands of each logical channel (controller) to a physical channel (DRAM) and
++// applies DDR5 PHY timing on the transport path.
 +//
 +// With the channel mapping active (efficiency mode), the commands are routed according to
-+// idMappingFunc. The Phy only forwards the commands. Which physical channels are unused can be
-+// queried with isPhysicalChannelUsed() (e.g. to switch off their DRAMPower interfaces).
++// idMappingFunc. Which physical channels are unused can be queried with
++// isPhysicalChannelUsed() (e.g. to switch off their DRAMPower interfaces).
  class Phy : sc_core::sc_module
  {
  public:
@@ -4252,6 +4408,13 @@ index 942add6..f6248d5 100644
 +        int numberOfChannels,
 +        ChannelMapping::IdMappingFunc idMappingFunc = ChannelMapping::LPDDR6EfficiencyModeMapping);
  
++    // The MemSpec supplies the per-DIMM DDR5 PHY delays used on the transport path.
++    Phy(sc_core::sc_module_name const& name,
++        bool channelMappingActive,
++        int numberOfChannels,
++        const MemSpec& memSpec,
++        ChannelMapping::IdMappingFunc idMappingFunc = ChannelMapping::LPDDR6EfficiencyModeMapping);
++
 +    // Only changes the routing. Use DRAMSys::setChannelMapping() to keep the DRAMPower
 +    // interfaces consistent.
      void setChannelMappingActive(bool active) { channelMappingActive = active; }
@@ -4261,6 +4424,19 @@ index 942add6..f6248d5 100644
 +    [[nodiscard]] int getPhysicalChannel(int logicalChannel) const;
 +    // A physical channel is in use if at least one logical channel is routed to it.
 +    [[nodiscard]] bool isPhysicalChannelUsed(int physicalChannel) const;
++
++    // DDR5 PHY timing for the DIMM addressed by the transaction. Without a DDR5 MemSpec
++    // these delays are zero. The write delay is a launch offset and does not extend the
++    // command path delay applied by b_transport.
++    [[nodiscard]] sc_core::sc_time
++    getPhyCommandDelay(const tlm::tlm_generic_payload& trans) const;
++    [[nodiscard]] sc_core::sc_time
++    getPhyReadDelay(const tlm::tlm_generic_payload& trans) const;
++    [[nodiscard]] sc_core::sc_time
++    getPhyWriteDelay(const tlm::tlm_generic_payload& trans) const;
++    [[nodiscard]] TimeInterval
++    getHostDataStrobeInterval(Command command,
++                              const tlm::tlm_generic_payload& trans) const;
  
  private:
      void b_transport(int id, tlm::tlm_generic_payload& trans, sc_core::sc_time& delay);
@@ -4272,6 +4448,8 @@ index 942add6..f6248d5 100644
 -    std::function<int(int)> idMappingFunc;
 +    int numberOfChannels;
 +    ChannelMapping::IdMappingFunc idMappingFunc;
++    const MemSpec* memSpec = nullptr;
++    const MemSpecDDR5* ddr5Spec = nullptr;
  };
  
  } // namespace DRAMSys
@@ -5136,10 +5314,10 @@ index 0000000..0d717fc
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..080628a
+index 0000000..8989b83
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,3541 @@
+@@ -0,0 +1,3822 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -5151,6 +5329,7 @@ index 0000000..080628a
 +#include <DRAMSys/configuration/memspec/MemSpecDDR5.h>
 +#include <DRAMSys/controller/McConfig.h>
 +#include <DRAMSys/controller/checker/CheckerDDR5.h>
++#include <DRAMSys/simulation/Phy.h>
 +#include <DRAMSys/statistics/Stat.h>
 +#include <DRAMSys/statistics/StatsProvider.h>
 +
@@ -5158,6 +5337,8 @@ index 0000000..080628a
 +
 +#include <gtest/gtest.h>
 +#include <sqlite3.h>
++#include <tlm_utils/simple_initiator_socket.h>
++#include <tlm_utils/simple_target_socket.h>
 +
 +#include <algorithm>
 +#include <array>
@@ -5222,6 +5403,96 @@ index 0000000..080628a
 +                                               16,
 +                                               DRAMSys::Bank(0));
 +}
++
++struct PhyProbeInitiator : sc_core::sc_module
++{
++    tlm_utils::simple_initiator_socket<PhyProbeInitiator> iSocket;
++
++    explicit PhyProbeInitiator(sc_core::sc_module_name const& name) :
++        sc_core::sc_module(name)
++    {
++    }
++};
++
++struct PhyCaptureTarget : sc_core::sc_module
++{
++    tlm_utils::simple_target_socket<PhyCaptureTarget> tSocket{"tSocket"};
++    sc_core::sc_time delayAtEntry = sc_core::SC_ZERO_TIME;
++    unsigned int transportCalls = 0;
++
++    explicit PhyCaptureTarget(sc_core::sc_module_name const& name) :
++        sc_core::sc_module(name)
++    {
++        tSocket.register_b_transport(this, &PhyCaptureTarget::b_transport);
++    }
++
++private:
++    void b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
++    {
++        delayAtEntry = delay;
++        ++transportCalls;
++        trans.set_response_status(tlm::TLM_OK_RESPONSE);
++    }
++};
++
++void runPhyTransaction(PhyProbeInitiator& initiator,
++                       PhyCaptureTarget& target,
++                       tlm::tlm_command tlmCommand,
++                       DRAMSys::Command command,
++                       std::size_t rank,
++                       sc_core::sc_time& delay,
++                       std::size_t logicalChannel = 0)
++{
++    tlm::tlm_generic_payload payload;
++    payload.set_command(tlmCommand);
++    setPayloadRankBank(payload, rank, 0);
++    DRAMSys::CommandExtension commandExt{command, DRAMSys::Channel(logicalChannel)};
++    payload.set_extension<DRAMSys::CommandExtension>(&commandExt);
++    target.delayAtEntry = sc_core::SC_ZERO_TIME;
++    initiator.iSocket->b_transport(payload, delay);
++    payload.clear_extension<DRAMSys::CommandExtension>();
++}
++
++struct BlockingDDR5Initiator : sc_core::sc_module
++{
++    tlm_utils::simple_initiator_socket<BlockingDDR5Initiator> iSocket;
++    std::array<sc_core::sc_time, 2> writeDelays{};
++    std::array<sc_core::sc_time, 2> readDelays{};
++
++    explicit BlockingDDR5Initiator(sc_core::sc_module_name const& name) :
++        sc_core::sc_module(name)
++    {
++        SC_THREAD(run);
++    }
++
++private:
++    void run()
++    {
++        constexpr std::array<uint64_t, 2> addresses{0, 1ULL << 33};
++        std::array<uint64_t, 8> data{};
++        for (std::size_t rank = 0; rank < addresses.size(); ++rank)
++        {
++            tlm::tlm_generic_payload write;
++            write.set_command(tlm::TLM_WRITE_COMMAND);
++            write.set_address(addresses[rank]);
++            write.set_data_length(sizeof(data));
++            write.set_data_ptr(reinterpret_cast<unsigned char*>(data.data()));
++            sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
++            iSocket->b_transport(write, delay);
++            writeDelays[rank] = delay;
++
++            tlm::tlm_generic_payload read;
++            read.set_command(tlm::TLM_READ_COMMAND);
++            read.set_address(addresses[rank]);
++            read.set_data_length(sizeof(data));
++            read.set_data_ptr(reinterpret_cast<unsigned char*>(data.data()));
++            delay = sc_core::SC_ZERO_TIME;
++            iSocket->b_transport(read, delay);
++            readDelays[rank] = delay;
++        }
++        sc_core::sc_stop();
++    }
++};
 +
 +// SystemC reports to stdout, but GoogleTest captures stderr in death tests.
 +void redirectStdoutToStderr()
@@ -8136,6 +8407,10 @@ index 0000000..080628a
 +    checker.insert(DRAMSys::Command::MRW, payload, 0);
 +}
 +
++class DDR5PhyTest : public SystemCTest
++{
++};
++
 +class DDR5SimulationTest : public SystemCTest
 +{
 +};
@@ -8678,6 +8953,190 @@ index 0000000..080628a
 +TEST_F(DDR5SimulationTest, Sdr2CrossDimmCommandsUseHostBusRate)
 +{
 +    checkSdrCrossDimmHostRate("SDR2");
++}
++
++TEST_F(DDR5PhyTest, AppliesPerDimmTimingOnDirectPath)
++{
++    using sc_core::SC_ZERO_TIME;
++    using sc_core::sc_time;
++
++    DRAMSys::Config::Configuration config =
++        DRAMSys::Config::from_path("ddr5/config-2rank.json");
++    auto& raw = std::get<DRAMUtils::MemSpec::MemSpecDDR5>(config.memspec.getVariant());
++    raw.memarchitecturespec.dimmType = "LRDIMM";
++    raw.memarchitecturespec.RCD_CAMode = "SDR2";
++    raw.memarchitecturespec.nbrOfRanks = 2;
++    raw.memarchitecturespec.nbrOfDIMMRanks = 1;
++    raw.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++    raw.memarchitecturespec.nbrOfPhysicalRanks = 2;
++    raw.memarchitecturespec.nbrOfLogicalRanks = 2;
++    raw.memtimingspec.RCD_LatencyAdder = {0, 0};
++    raw.memtimingspec.DB_ReadLatency = 4;
++    raw.memtimingspec.DB_WriteLatency = 2;
++    raw.memtimingspec.PHY_CA_Latency = 0;
++    raw.memtimingspec.PHY_Read_Latency = 0;
++    raw.memtimingspec.PHY_Write_Latency = 0;
++    raw.memtimingspec.PHY_CA_Latency_PerDIMM = std::vector<uint64_t>{4, 1};
++    raw.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{10, 3};
++    raw.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{6, 2};
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    ASSERT_EQ(memSpec.dimmsPerChannel, 2U);
++    ASSERT_EQ(memSpec.ranksPerDIMM, 1U);
++
++    PhyProbeInitiator initiator("initiator");
++    PhyCaptureTarget target("target");
++    DRAMSys::Phy phy("Phy", false, 1, memSpec);
++    initiator.iSocket.bind(phy.tSocket);
++    phy.iSocket.bind(target.tSocket);
++    sc_core::sc_start(SC_ZERO_TIME);
++
++    sc_time delay = SC_ZERO_TIME;
++    runPhyTransaction(
++        initiator, target, tlm::TLM_WRITE_COMMAND, DRAMSys::Command::ACT, 0, delay);
++    EXPECT_EQ(target.delayAtEntry, memSpec.tPHYCA[0]);
++    EXPECT_EQ(delay, memSpec.tPHYCA[0]);
++
++    delay = SC_ZERO_TIME;
++    runPhyTransaction(initiator, target, tlm::TLM_WRITE_COMMAND, DRAMSys::Command::ACT, 1, delay);
++    EXPECT_EQ(target.delayAtEntry, memSpec.tPHYCA[1]);
++    EXPECT_EQ(delay, memSpec.tPHYCA[1]);
++
++    delay = memSpec.tCK * 2.0;
++    runPhyTransaction(
++        initiator, target, tlm::TLM_READ_COMMAND, DRAMSys::Command::RD, 1, delay);
++    EXPECT_EQ(target.delayAtEntry, memSpec.tCK * 2.0 + memSpec.tPHYCA[1]);
++    EXPECT_EQ(delay,
++              memSpec.tCK * 2.0 + memSpec.tPHYCA[1] + memSpec.tPHYRead[1]);
++
++    delay = SC_ZERO_TIME;
++    runPhyTransaction(
++        initiator, target, tlm::TLM_WRITE_COMMAND, DRAMSys::Command::WR, 0, delay);
++    EXPECT_EQ(target.delayAtEntry, memSpec.tPHYCA[0]);
++    EXPECT_EQ(delay, memSpec.tPHYCA[0]);
++
++    tlm::tlm_generic_payload payload;
++    setPayloadRankBank(payload, 1, 0);
++    EXPECT_EQ(phy.getPhyCommandDelay(payload), memSpec.tPHYCA[1]);
++    EXPECT_EQ(phy.getPhyReadDelay(payload), memSpec.tPHYRead[1]);
++    EXPECT_EQ(phy.getPhyWriteDelay(payload), memSpec.tPHYWrite[1]);
++    EXPECT_EQ(phy.getHostDataStrobeInterval(DRAMSys::Command::RD, payload).end,
++              memSpec.getHostDataStrobeInterval(DRAMSys::Command::RD, 1).end);
++
++    tlm::tlm_generic_payload barePayload;
++    barePayload.set_command(tlm::TLM_READ_COMMAND);
++    DRAMSys::CommandExtension readExt{DRAMSys::Command::RD, DRAMSys::Channel(0)};
++    barePayload.set_extension<DRAMSys::CommandExtension>(&readExt);
++    delay = SC_ZERO_TIME;
++    target.delayAtEntry = SC_ZERO_TIME;
++    initiator.iSocket->b_transport(barePayload, delay);
++    barePayload.clear_extension<DRAMSys::CommandExtension>();
++    EXPECT_EQ(target.delayAtEntry, memSpec.tPHYCA[0]);
++    EXPECT_EQ(delay, memSpec.tPHYCA[0] + memSpec.tPHYRead[0]);
++}
++
++TEST_F(DDR5PhyTest, RoutesMappedChannelWithPhyTiming)
++{
++    using sc_core::SC_ZERO_TIME;
++    using sc_core::sc_time;
++
++    auto variant = parseDDR5MemSpec();
++    ASSERT_TRUE(variant.has_value());
++    auto raw = std::get<DRAMUtils::MemSpec::MemSpecDDR5>(variant->getVariant());
++    raw.memtimingspec.PHY_CA_Latency = 3;
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++
++    PhyProbeInitiator initiator0("initiator0");
++    PhyProbeInitiator initiator1("initiator1");
++    PhyCaptureTarget target0("target0");
++    PhyCaptureTarget target1("target1");
++    DRAMSys::Phy phy("Phy", true, 2, memSpec);
++    initiator0.iSocket.bind(phy.tSocket);
++    initiator1.iSocket.bind(phy.tSocket);
++    phy.iSocket.bind(target0.tSocket);
++    phy.iSocket.bind(target1.tSocket);
++    sc_core::sc_start(SC_ZERO_TIME);
++
++    EXPECT_EQ(phy.getPhysicalChannel(0), 0);
++    EXPECT_EQ(phy.getPhysicalChannel(1), 0);
++    EXPECT_FALSE(phy.isPhysicalChannelUsed(1));
++    sc_time delay = SC_ZERO_TIME;
++    runPhyTransaction(initiator1,
++                      target0,
++                      tlm::TLM_WRITE_COMMAND,
++                      DRAMSys::Command::ACT,
++                      0,
++                      delay,
++                      1);
++    EXPECT_EQ(target0.transportCalls, 1U);
++    EXPECT_EQ(target1.transportCalls, 0U);
++    EXPECT_EQ(target0.delayAtEntry, memSpec.tPHYCA[0]);
++
++    phy.setChannelMappingActive(false);
++    EXPECT_EQ(phy.getPhysicalChannel(1), 1);
++    EXPECT_TRUE(phy.isPhysicalChannelUsed(1));
++    delay = SC_ZERO_TIME;
++    runPhyTransaction(initiator1,
++                      target1,
++                      tlm::TLM_WRITE_COMMAND,
++                      DRAMSys::Command::WR,
++                      0,
++                      delay,
++                      1);
++    EXPECT_EQ(target0.transportCalls, 1U);
++    EXPECT_EQ(target1.transportCalls, 1U);
++    EXPECT_EQ(target1.delayAtEntry, memSpec.tPHYCA[0]);
++}
++
++TEST_F(DDR5SimulationTest, BlockingTransportAppliesPhyTiming)
++{
++    using sc_core::sc_time;
++
++    DRAMSys::Config::Configuration config =
++        DRAMSys::Config::from_path("ddr5/config-2rank.json");
++    auto& raw = std::get<DRAMUtils::MemSpec::MemSpecDDR5>(config.memspec.getVariant());
++    raw.memarchitecturespec.dimmType = "LRDIMM";
++    raw.memarchitecturespec.RCD_CAMode = "SDR2";
++    raw.memarchitecturespec.nbrOfRanks = 2;
++    raw.memarchitecturespec.nbrOfDIMMRanks = 1;
++    raw.memarchitecturespec.nbrOfDIMMsPerChannel = 2;
++    raw.memarchitecturespec.nbrOfPhysicalRanks = 2;
++    raw.memarchitecturespec.nbrOfLogicalRanks = 2;
++    raw.memtimingspec.RCD_LatencyAdder = {0, 0};
++    raw.memtimingspec.DB_ReadLatency = 4;
++    raw.memtimingspec.DB_WriteLatency = 2;
++    raw.memtimingspec.PHY_CA_Latency = 0;
++    raw.memtimingspec.PHY_Read_Latency = 0;
++    raw.memtimingspec.PHY_Write_Latency = 0;
++    raw.memtimingspec.PHY_CA_Latency_PerDIMM = std::vector<uint64_t>{4, 1};
++    raw.memtimingspec.PHY_Read_Latency_PerDIMM = std::vector<uint64_t>{10, 3};
++    raw.memtimingspec.PHY_Write_Latency_PerDIMM = std::vector<uint64_t>{6, 2};
++    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::NoRefresh;
++    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::NoPowerDown;
++    config.mcconfig.RefreshManagement = false;
++    config.simconfig.DatabaseRecording = false;
++    config.simconfig.PowerAnalysis = false;
++    config.simulationid = "ddr5-blocking-phy";
++
++    DRAMSys::MemSpecDDR5 memSpec(raw);
++    const DRAMSys::McConfig mcConfig(config.mcconfig, memSpec.tCK);
++    DRAMSys::DRAMSys dramsys("DDR5BlockingPhySimulation", config);
++    DRAMSys::PhysicalStorage storage(dramsys.memorySize());
++    dramsys.setBackingStore(storage.data());
++    BlockingDDR5Initiator initiator("initiator");
++    initiator.iSocket.bind(dramsys.tSocket);
++
++    const sc_time limit(2, sc_core::SC_US);
++    sc_core::sc_start(limit);
++    EXPECT_LT(sc_core::sc_time_stamp(), limit);
++
++    for (std::size_t rank = 0; rank < 2; ++rank)
++    {
++        const std::size_t dimm = rank / memSpec.ranksPerDIMM;
++        EXPECT_EQ(initiator.writeDelays[rank],
++                  mcConfig.blockingWriteDelay + memSpec.tPHYCA[dimm]);
++        EXPECT_EQ(initiator.readDelays[rank],
++                  mcConfig.blockingReadDelay + memSpec.tPHYCA[dimm] + memSpec.tPHYRead[dimm]);
++    }
 +}
 +
 +// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

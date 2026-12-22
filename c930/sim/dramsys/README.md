@@ -297,11 +297,15 @@ bridge and SoC smoke tests still use DDR4.
     DIMM's PHY delays, RCD latency, data buffer latency, `tRDDQS`, and
     read/write DQS preamble and postamble (`tRPRE`, `tRPST`, `tWPRE`, `tWPST`).
     `getIntervalOnDataStrobe` keeps the DRAM-side data interval.
-  - The controller uses the per-DIMM host intervals and RCD latency for command
-    transport and response timing. Read completion includes the DIMM's
+  - The `Phy` TLM block applies per-DIMM DDR5 PHY timing on the transport path:
+    it adds `PHY_CA_Latency` to every forwarded command before it reaches the
+    DRAM and adds `PHY_Read_Latency` to read returns, so paths that bypass the
+    normal controller timing still carry PHY delay. The controller passes only
+    the RCD latency to the `Phy` and uses the `Phy` host-interval and
+    write-delay helpers for response timing. Read completion includes the DIMM's
     `PHY_Read_Latency`; write completion also includes its `PHY_Write_Latency`
-    after the host write window so the data reaches the DRAM first. The `Phy`
-    TLM module stays a transport and channel mapper.
+    after the host write window so the data reaches the DRAM first. The write
+    PHY delay is a launch offset and is not added to the command path delay.
   - The checker records all host-side read and write windows on a channel and
     delays a command when its window would overlap any earlier window in either
     direction, even when the DRAM-side checks pass. This check runs when any
