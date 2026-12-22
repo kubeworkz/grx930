@@ -293,27 +293,32 @@ bridge and SoC smoke tests still use DDR4.
     shifts to keep the same DRAM arrival spacing. ECS deadlines and module die
     limits use the same per-DIMM DRAM time.
   - `MemSpecDDR5::getHostDataStrobeInterval(command, dimm)` returns the
-    host-visible read and write burst window for that DIMM. It includes the
-    DIMM's PHY delays, RCD latency, data buffer latency, `tRDDQS`, and
-    read/write DQS preamble and postamble (`tRPRE`, `tRPST`, `tWPRE`, `tWPST`).
-    `getIntervalOnDataStrobe` keeps the DRAM-side data interval.
+    host-visible read, MRR, or write burst window for that DIMM. `MRR` uses the
+    same host read window as `RD`/`RDA` and returns a BL16 burst. A read or MRR
+    window includes the DIMM's PHY delays, RCD latency, data buffer latency,
+    `tRDDQS`, and read DQS preamble and postamble (`tRPRE`, `tRPST`); a write
+    window includes the write PHY, RCD, data-buffer, and write DQS terms
+    (`tWPRE`, `tWPST`). This exposes MRR host timing before the controller
+    issues MRR. `getIntervalOnDataStrobe` keeps the DRAM-side data interval;
+    `MRR` has the same DRAM-side read interval as `RD`.
   - The `Phy` TLM block applies per-DIMM DDR5 PHY timing on the transport path:
     it adds `PHY_CA_Latency` to every forwarded command before it reaches the
-    DRAM and adds `PHY_Read_Latency` to read returns, so paths that bypass the
-    normal controller timing still carry PHY delay. The controller passes only
-    the RCD latency to the `Phy` and uses the `Phy` host-interval and
-    write-delay helpers for response timing. Read completion includes the DIMM's
-    `PHY_Read_Latency`; write completion also includes its `PHY_Write_Latency`
-    after the host write window so the data reaches the DRAM first. The write
-    PHY delay is a launch offset and is not added to the command path delay.
-  - The checker records all host-side read and write windows on a channel and
-    delays a command when its window would overlap any earlier window in either
-    direction, even when the DRAM-side checks pass. This check runs when any
-    DIMM has a nonzero `PHY_Read_Latency` or `PHY_Write_Latency`; zero PHY data
-    latency keeps the existing timing constraints. Per-DIMM read or write skew
-    can make same-direction windows overlap, so those windows are checked too.
-    A `PHY_Write_Latency` that would make write data leave before the write
-    command stops with an error.
+    DRAM and adds `PHY_Read_Latency` to read and MRR returns, so paths that
+    bypass the normal controller timing still carry PHY delay. The controller
+    passes only the RCD latency to the `Phy` and uses the `Phy` host-interval
+    and write-delay helpers for response timing. Read completion includes the
+    DIMM's `PHY_Read_Latency`; write completion also includes its
+    `PHY_Write_Latency` after the host write window so the data reaches the DRAM
+    first. The write PHY delay is a launch offset and is not added to the
+    command path delay.
+  - The checker records all host-side read, MRR, and write windows on a channel
+    and delays a command when its window would overlap any earlier window in
+    either direction, even when the DRAM-side checks pass. This check runs when
+    any DIMM has a nonzero `PHY_Read_Latency` or `PHY_Write_Latency`; zero PHY
+    data latency keeps the existing timing constraints. Per-DIMM read, MRR, or
+    write skew can make same-direction windows overlap, so those windows are
+    checked too. A `PHY_Write_Latency` that would make write data leave before
+    the write command stops with an error.
 
 Electrical signal integrity (voltage, current, drive strength, termination,
 crosstalk, jitter, eye margin, and analog training), on-die ECC error
