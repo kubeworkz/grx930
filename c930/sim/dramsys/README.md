@@ -363,6 +363,10 @@ bridge and SoC smoke tests still use DDR4.
     Normal traffic, refresh, and power-down for that rank wait until training
     finishes, and existing checker timing applies to every training command.
     The blocking `b_transport` path does not run the training sequence.
+  - `configs/ddr5-bridge-smoke-si-train.json` enables analog training, nonzero
+    signal-integrity fields, and nonzero PHY delays, with database recording
+    on. `run_ddr5_si_training_bridge_test.sh` runs it and checks the recorded
+    command order and the golden bridge latency cycles.
 
 IBIS/SPICE simulation, waveforms, BER analysis, adaptive eye or Vref search,
 on-die ECC error reporting and transparency registers, RCD parity/error
@@ -395,6 +399,11 @@ the timing groups above.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
 - `run_ddr5_phy_bridge_test.sh`: runs the nonzero-PHY DDR5 bridge smoke config
   and checks the golden read and write response latencies.
+- `run_ddr5_si_training_bridge_test.sh`: runs the analog-training and
+  signal-integrity DDR5 bridge smoke config, checks the golden read and write
+  response latencies, and checks the recorded command order: the fixed
+  ten-command training sequence on rank 0 runs before the first `ACT`, `WR`,
+  and `RD`, and the first read response follows it.
 - `run_ddr5_negative_tests.sh`: checks that DDR5 configs with an unsupported
   refresh policy or refresh management with zero RAA values stop with an error.
 - `run_checker_ddr5_unsupported_test.sh`: builds and runs the runtime
@@ -418,6 +427,15 @@ the timing groups above.
 - `configs/ddr5-16Gbx8-4800-phy.json`: DDR5-4800 16Gb x8 memspec copy with
   `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, and `PHY_Write_Latency = 6`,
   with signal-integrity and analog-training fields set to 0.
+- `configs/ddr5-16Gbx8-4800-si-train.json`: DDR5-4800 16Gb x8 memspec with
+  `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, `PHY_Write_Latency = 6`,
+  nonzero signal-integrity fields (`PHY_DriveImpedance = 50.0`,
+  `PHY_Crosstalk = 0.1`, `PHY_Jitter = 0.1`, `PHY_MinEyeHeight = 0.3`,
+  `PHY_MinEyeWidth = 0.1`), 50 ohm `R_eq` for the CA, read, and write pin
+  groups, and `PHY_AnalogTraining = 1`.
+- `configs/ddr5-bridge-smoke-si-train.json`: minimal DDR5 bridge test config
+  for `configs/ddr5-16Gbx8-4800-si-train.json` with database recording on.
+  It reuses `fr_fcfs.json`.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
   checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, controller MRR handling,
@@ -538,6 +556,23 @@ make dramsys_phy_bridge
 The target runs in WSL when Make runs on Windows. It builds under the ignored
 c930/build tree by default, at c930/build/dramsys_phy_bridge. Set
 `DRAMSYS_ROOT` or `BUILD_DIR` to override the defaults.
+
+Run the analog-training and signal-integrity bridge check:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_ddr5_si_training_bridge_test.sh
+```
+
+The script requires `[tb] PASS` and the exact golden latency lines for all five
+writes and five reads. The first four write latencies include the training
+delay: the first write latency rises from 51 to 1195 cycles. The script also
+opens the recorded database in the build directory, checks the ten training
+commands (`MPC` five times, `VREFCA`, `VREFCS`, `MRW`, `MPC` twice) on rank 0,
+checks that the first `ACT`, `WR`, and `RD` begin after the last training
+command, and checks that the first read response timestamp also follows it.
+It prints `[si-train-bridge] PASS` and exits 0 on success. From `c930`,
+`make dramsys_si_training_bridge` runs the same check.
 
 Run the bridge test:
 

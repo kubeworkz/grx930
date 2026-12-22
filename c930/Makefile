@@ -16,6 +16,8 @@
 #                       doom_smoke); exits nonzero if any mode fails
 #   make dramsys_phy_bridge  run the automated nonzero-PHY DDR5 bridge latency
 #                       check; exits nonzero on failure
+#   make dramsys_si_training_bridge  run the DDR5 analog-training and
+#                       signal-integrity bridge check; exits nonzero on failure
 #   make clean      remove build artifacts and the VCD dump
 #
 #   Add PTM_C=1 to build with PTM-C in place of the systolic array (see below).
@@ -862,6 +864,20 @@ dramsys_phy_bridge:
 	  wsl.exe -e bash sim/dramsys/run_ddr5_phy_bridge_test.sh; \
 	else \
 	  bash sim/dramsys/run_ddr5_phy_bridge_test.sh; \
+	fi
+
+# ---------------------------------------------------------------------------
+# DRAMSys analog-training and signal-integrity DDR5 bridge check
+# ---------------------------------------------------------------------------
+.PHONY: dramsys_si_training_bridge
+dramsys_si_training_bridge:
+	@if [ "$$(uname -s)" = "Linux" ]; then \
+	  bash sim/dramsys/run_ddr5_si_training_bridge_test.sh; \
+	elif command -v wsl.exe >/dev/null 2>&1; then \
+	  WSLENV="$${WSLENV:+$$WSLENV:}DRAMSYS_ROOT/p:BUILD_DIR/p" \
+	  wsl.exe -e bash sim/dramsys/run_ddr5_si_training_bridge_test.sh; \
+	else \
+	  bash sim/dramsys/run_ddr5_si_training_bridge_test.sh; \
 	fi
 
 # ---------------------------------------------------------------------------
