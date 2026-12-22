@@ -257,7 +257,9 @@ bridge and SoC smoke tests still use DDR4.
   timing only; mode-register contents are not modeled. The blocking
   `b_transport` path also forwards MRR through the PHY and adds the same read
   PHY delays as a normal read. The strict command muxes count MRR as an ordered
-  payload, so a later read does not stall under `CmdMux: Strict`.
+  payload, so a later read does not stall under `CmdMux: Strict`. A pending
+  MRR takes its payload ID when it is ready to issue, so reads that arrive
+  while MRR is pending drain before it instead of stalling behind it.
 - Other memory checkers reject the DDR5 mode commands and Vref commands.
   The controller issues `MRR` for host MRR requests and does not issue `MRW`,
   `MPC`, `VREFCA`, or `VREFCS`.

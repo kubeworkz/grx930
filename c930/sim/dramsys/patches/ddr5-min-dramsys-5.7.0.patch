@@ -869,10 +869,23 @@ index d8bf354..ae237c6 100644
  
  } // namespace DRAMSys
 diff --git a/src/DRAMSys/common/dramExtensions.cpp b/src/DRAMSys/common/dramExtensions.cpp
-index eb77ddc..a793175 100644
+index eb77ddc..c2bcbb7 100644
 --- a/src/DRAMSys/common/dramExtensions.cpp
 +++ b/src/DRAMSys/common/dramExtensions.cpp
-@@ -397,13 +397,14 @@ bool ChildExtension::isChildTrans(const tlm::tlm_generic_payload& trans)
+@@ -348,6 +348,12 @@ void ControllerExtension::setDualBank(const tlm::tlm_generic_payload& trans, Ban
+     trans.get_extension<ControllerExtension>()->dualBank = dualBank;
+ }
+ 
++void ControllerExtension::setChannelPayloadID(const tlm::tlm_generic_payload& trans,
++                                              uint64_t id)
++{
++    trans.get_extension<ControllerExtension>()->channelPayloadID = id;
++}
++
+ tlm::tlm_extension_base* ChildExtension::clone() const
+ {
+     return new ChildExtension(*parentTrans);
+@@ -397,13 +403,14 @@ bool ChildExtension::isChildTrans(const tlm::tlm_generic_payload& trans)
  
  tlm_extension_base* CommandExtension::clone() const
  {
@@ -889,10 +902,18 @@ index eb77ddc..a793175 100644
  
  tlm_extension_base* ParentExtension::clone() const
 diff --git a/src/DRAMSys/common/dramExtensions.h b/src/DRAMSys/common/dramExtensions.h
-index 1f3f832..6a6ff53 100644
+index 1f3f832..2d9a595 100644
 --- a/src/DRAMSys/common/dramExtensions.h
 +++ b/src/DRAMSys/common/dramExtensions.h
-@@ -191,12 +191,17 @@ public:
+@@ -167,6 +167,7 @@ public:
+     static void setBank(const tlm::tlm_generic_payload& trans, Bank bank);
+     static Bank getDualBank(const tlm::tlm_generic_payload& trans);
+     static void setDualBank(const tlm::tlm_generic_payload& trans, Bank dualBank);
++    static void setChannelPayloadID(const tlm::tlm_generic_payload& trans, uint64_t id);
+ 
+     ControllerExtension(uint64_t channelPayloadID,
+                         Rank rank,
+@@ -191,12 +192,17 @@ public:
  class CommandExtension : public tlm::tlm_extension<CommandExtension>
  {
  public:
@@ -1852,7 +1873,7 @@ index 6c9627e..c064243 100644
  #ifdef USE_DRAMPOWER
      [[nodiscard]] DRAMPower::CmdType toDRAMPowerCommand() const;
 diff --git a/src/DRAMSys/controller/Controller.cpp b/src/DRAMSys/controller/Controller.cpp
-index e3c5098..a067d95 100644
+index e3c5098..e55f950 100644
 --- a/src/DRAMSys/controller/Controller.cpp
 +++ b/src/DRAMSys/controller/Controller.cpp
 @@ -59,6 +59,7 @@
@@ -1896,7 +1917,7 @@ index e3c5098..a067d95 100644
  
      // instantiate scheduler and command mux
      if (config.scheduler == McConfig::Scheduler::Fifo)
-@@ -309,6 +321,50 @@ void Controller::recordBufferDepth()
+@@ -309,6 +321,51 @@ void Controller::recordBufferDepth()
      }
  }
  
@@ -1923,6 +1944,7 @@ index e3c5098..a067d95 100644
 +                            SC_ZERO_TIME};
 +    }
 +    const auto& pending = pendingModeRegisterReads[rank].front();
++    ControllerExtension::setChannelPayloadID(*pending.trans, nextChannelPayloadIDToAppend);
 +    return ReadyCommand{pending.command, pending.trans, SC_ZERO_TIME};
 +}
 +
@@ -1947,7 +1969,7 @@ index e3c5098..a067d95 100644
  void Controller::controllerMethod()
  {
      // Compute and report BufferDepth
-@@ -362,6 +418,11 @@ void Controller::controllerMethod()
+@@ -362,6 +419,11 @@ void Controller::controllerMethod()
                  if (nextCommand.command != Command::NOP)
                      readyCommands.emplace_back(nextCommand);
              }
@@ -1959,7 +1981,7 @@ index e3c5098..a067d95 100644
          }
      }
  
-@@ -428,6 +489,17 @@ void Controller::controllerMethod()
+@@ -428,6 +490,17 @@ void Controller::controllerMethod()
                  numberOfActivates++;
              }
  
@@ -1977,7 +1999,7 @@ index e3c5098..a067d95 100644
              if (command.isCasCommand())
              {
                  numberOfCasCommands++;
-@@ -442,14 +514,8 @@ void Controller::controllerMethod()
+@@ -442,14 +515,8 @@ void Controller::controllerMethod()
                  scheduler->removeRequest(*trans);
                  manageRequests(config.thinkDelayFw);
  
@@ -1993,7 +2015,7 @@ index e3c5098..a067d95 100644
  
                  sc_time triggerTime = respQueue->getTriggerTime();
                  if (triggerTime != sc_max_time())
-@@ -457,11 +523,25 @@ void Controller::controllerMethod()
+@@ -457,11 +524,26 @@ void Controller::controllerMethod()
  
                  ranksNumberOfPayloads[rank]--; // TODO: move to a different place?
              }
@@ -2002,6 +2024,7 @@ index e3c5098..a067d95 100644
 +                auto& pending = pendingModeRegisterReads[rank];
 +                assert(!pending.empty() && pending.front().trans == trans);
 +                pending.pop_front();
++                nextChannelPayloadIDToAppend++;
 +
 +                respQueue->insertPayload(trans,
 +                                         sc_time_stamp() + getResponseDelay(command, *trans));
@@ -2021,7 +2044,7 @@ index e3c5098..a067d95 100644
              trans->set_extension<CommandExtension>(&ext);
              iSocket->b_transport(*trans, delay);
              trans->clear_extension<CommandExtension>();
-@@ -514,6 +594,17 @@ void Controller::controllerMethod()
+@@ -514,6 +596,17 @@ void Controller::controllerMethod()
                  timeForNextTrigger = std::min(timeForNextTrigger, localTime);
          }
      }
@@ -2039,7 +2062,7 @@ index e3c5098..a067d95 100644
  
      if (timeForNextTrigger != sc_max_time())
          controllerEvent.notify(timeForNextTrigger - sc_time_stamp());
-@@ -562,6 +653,13 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
+@@ -562,6 +655,13 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
          printedWarning = true;
      }
  
@@ -2053,7 +2076,7 @@ index e3c5098..a067d95 100644
      delay += trans.is_write() ? config.blockingWriteDelay : config.blockingReadDelay;
  
      DecodedAddress decodedAddress = addressDecoder.decodeAddress(trans.get_address());
-@@ -580,7 +678,7 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
+@@ -580,7 +680,7 @@ void Controller::b_transport(tlm_generic_payload& trans, sc_time& delay)
      trans.set_extension<ControllerExtension>(&controllerExt);
  
      // Create dummy command for b_transport
@@ -2062,7 +2085,7 @@ index e3c5098..a067d95 100644
      trans.set_extension<CommandExtension>(&ext);
      iSocket->b_transport(trans, delay);
      trans.clear_extension<CommandExtension>();
-@@ -596,9 +694,16 @@ void Controller::manageRequests(const sc_time& delay)
+@@ -596,9 +696,16 @@ void Controller::manageRequests(const sc_time& delay)
  {
      if (transToAcquire.payload != nullptr && transToAcquire.arrival <= sc_time_stamp())
      {
@@ -2081,7 +2104,7 @@ index e3c5098..a067d95 100644
          {
              if (totalNumberOfPayloads == 0)
                  idleTimeCollector.end();
-@@ -606,6 +711,43 @@ void Controller::manageRequests(const sc_time& delay)
+@@ -606,6 +713,44 @@ void Controller::manageRequests(const sc_time& delay)
  
              transToAcquire.payload->acquire();
  
@@ -2098,8 +2121,9 @@ index e3c5098..a067d95 100644
 +                                       " invalid)")
 +                                          .c_str());
 +                }
++                // MRR waits for rank traffic, so it takes a payload ID only when it is ready to issue.
 +                ControllerExtension::setAutoExtension(*transToAcquire.payload,
-+                                                      nextChannelPayloadIDToAppend++,
++                                                      0,
 +                                                      Rank(decodedAddress.rank),
 +                                                      Stack(decodedAddress.stack),
 +                                                      BankGroup(decodedAddress.bankgroup),
@@ -5564,10 +5588,10 @@ index 0000000..0d717fc
 +}
 diff --git a/tests/ddr5/test_ddr5.cpp b/tests/ddr5/test_ddr5.cpp
 new file mode 100644
-index 0000000..2c55e50
+index 0000000..ded615e
 --- /dev/null
 +++ b/tests/ddr5/test_ddr5.cpp
-@@ -0,0 +1,4233 @@
+@@ -0,0 +1,4348 @@
 +#include "storage/ListInitiator.h"
 +#include "util/SystemCTest.h"
 +
@@ -5778,10 +5802,12 @@ index 0000000..2c55e50
 +    bool allOk = true;
 +
 +    Ddr5SequenceInitiator(sc_core::sc_module_name const& name,
-+                          DRAMSys::MemoryManager& memoryManager) :
++                          DRAMSys::MemoryManager& memoryManager,
++                          bool pipelined = false) :
 +        sc_core::sc_module(name),
 +        peq("peq", this, &Ddr5SequenceInitiator::peqCallback),
-+        memoryManager(memoryManager)
++        memoryManager(memoryManager),
++        pipelined(pipelined)
 +    {
 +        iSocket.register_nb_transport_bw(this,
 +                                         &Ddr5SequenceInitiator::nb_transport_bw);
@@ -5794,61 +5820,84 @@ index 0000000..2c55e50
 +    }
 +
 +private:
++    struct ActivePayload
++    {
++        tlm::tlm_generic_payload* payload = nullptr;
++        std::unique_ptr<DRAMSys::CommandExtension> commandExt;
++    };
++
 +    tlm_utils::peq_with_cb_and_phase<Ddr5SequenceInitiator> peq;
 +    DRAMSys::MemoryManager& memoryManager;
++    bool pipelined;
 +    std::vector<Ddr5InitiatorRequest> requests;
-+    tlm::tlm_generic_payload* payload = nullptr;
-+    std::unique_ptr<DRAMSys::CommandExtension> commandExt;
++    std::vector<ActivePayload> activePayloads;
 +    sc_core::sc_event responseEvent;
 +
 +    void run()
 +    {
-+        for (auto& request : requests)
++        for (const auto& request : requests)
 +        {
-+            if (request.startTime > sc_core::sc_time_stamp())
-+                wait(request.startTime - sc_core::sc_time_stamp());
++            while (sc_core::sc_time_stamp() < request.startTime)
++                sc_core::wait(request.startTime - sc_core::sc_time_stamp(), responseEvent);
 +
-+            payload = memoryManager.allocate(request.data.size());
-+            payload->acquire();
-+            payload->set_command(request.write ? tlm::TLM_WRITE_COMMAND : tlm::TLM_READ_COMMAND);
-+            payload->set_address(request.address);
-+            payload->set_data_length(request.data.size());
-+            payload->set_streaming_width(request.data.size());
-+            payload->set_byte_enable_ptr(nullptr);
-+            payload->set_dmi_allowed(false);
-+            payload->set_response_status(tlm::TLM_INCOMPLETE_RESPONSE);
++            tlm::tlm_generic_payload* newPayload = memoryManager.allocate(request.data.size());
++            newPayload->acquire();
++            newPayload->set_command(request.write ? tlm::TLM_WRITE_COMMAND : tlm::TLM_READ_COMMAND);
++            newPayload->set_address(request.address);
++            newPayload->set_data_length(request.data.size());
++            newPayload->set_streaming_width(request.data.size());
++            newPayload->set_byte_enable_ptr(nullptr);
++            newPayload->set_dmi_allowed(false);
++            newPayload->set_response_status(tlm::TLM_INCOMPLETE_RESPONSE);
 +            if (request.write)
-+                std::copy(request.data.begin(), request.data.end(), payload->get_data_ptr());
++                std::copy(request.data.begin(), request.data.end(), newPayload->get_data_ptr());
++
++            ActivePayload active{newPayload, nullptr};
 +            if (request.modeRegisterRead)
 +            {
-+                commandExt = std::make_unique<DRAMSys::CommandExtension>(
++                active.commandExt = std::make_unique<DRAMSys::CommandExtension>(
 +                    DRAMSys::Command(DRAMSys::Command::MRR, request.modeRegister),
 +                    DRAMSys::Channel(0));
-+                payload->set_extension<DRAMSys::CommandExtension>(commandExt.get());
++                newPayload->set_extension<DRAMSys::CommandExtension>(active.commandExt.get());
 +            }
++            activePayloads.push_back(std::move(active));
 +
 +            tlm::tlm_phase phase = tlm::BEGIN_REQ;
 +            sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
-+            const tlm::tlm_sync_enum sync = iSocket->nb_transport_fw(*payload, phase, delay);
++            const tlm::tlm_sync_enum sync = iSocket->nb_transport_fw(*newPayload, phase, delay);
 +            if (sync == tlm::TLM_UPDATED)
-+                peq.notify(*payload, phase, delay);
++                peq.notify(*newPayload, phase, delay);
 +            else if (sync == tlm::TLM_COMPLETED)
-+                finishRequest();
-+            wait(responseEvent);
-+            responseTimes.push_back(sc_core::sc_time_stamp());
++                finishRequest(*newPayload);
++
++            if (!pipelined)
++                while (!activePayloads.empty())
++                    sc_core::wait(responseEvent);
 +        }
++        while (!activePayloads.empty())
++            sc_core::wait(responseEvent);
 +        completed = true;
 +        sc_core::sc_stop();
 +    }
 +
-+    void finishRequest()
++    void finishRequest(tlm::tlm_generic_payload& trans)
 +    {
-+        if (payload->is_response_error())
++        auto it = std::find_if(activePayloads.begin(), activePayloads.end(),
++                               [&](const ActivePayload& active) {
++                                   return active.payload == &trans;
++                               });
++        if (it == activePayloads.end())
++        {
 +            allOk = false;
-+        payload->clear_extension<DRAMSys::CommandExtension>();
-+        commandExt.reset();
-+        payload->release();
-+        payload = nullptr;
++            return;
++        }
++        if (trans.is_response_error())
++            allOk = false;
++        trans.clear_extension<DRAMSys::CommandExtension>();
++        it->commandExt.reset();
++        trans.release();
++        activePayloads.erase(it);
++        responseTimes.push_back(sc_core::sc_time_stamp());
 +        responseEvent.notify();
 +    }
 +
@@ -5867,7 +5916,7 @@ index 0000000..2c55e50
 +            tlm::tlm_phase fwPhase = tlm::END_RESP;
 +            sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
 +            iSocket->nb_transport_fw(trans, fwPhase, delay);
-+            finishRequest();
++            finishRequest(trans);
 +        }
 +    }
 +};
@@ -9795,6 +9844,96 @@ index 0000000..2c55e50
 +        "AND mrr_cs.begin < rd_cs.begin");
 +    ASSERT_EQ(ordered.size(), 1U);
 +    EXPECT_EQ(ordered[0].first, 1);
++
++    sqlite3_close(db);
++    std::filesystem::remove(databasePath);
++}
++
++TEST_F(DDR5SimulationTest, ControllerModeRegisterReadStrictCmdMuxPendingRead)
++{
++    using sc_core::SC_NS;
++    using sc_core::SC_US;
++    using sc_core::sc_time;
++
++    constexpr const char* databasePath = "ddr5-mrr-strict-pending.tdb";
++    std::filesystem::remove(databasePath);
++
++    DRAMSys::Config::Configuration config = DRAMSys::Config::from_path("ddr5/config.json");
++    config.mcconfig.CmdMux = DRAMSys::Config::CmdMuxType::Strict;
++    config.mcconfig.RefreshPolicy = DRAMSys::Config::RefreshPolicyType::NoRefresh;
++    config.mcconfig.PowerDownPolicy = DRAMSys::Config::PowerDownPolicyType::NoPowerDown;
++    config.mcconfig.RefreshManagement = false;
++    config.simconfig.DatabaseRecording = true;
++    config.simconfig.PowerAnalysis = false;
++    config.simulationid = "ddr5-mrr-strict-pending";
++
++    const sc_time limit(2, SC_US);
++    {
++        DRAMSys::DRAMSys dramsys("DDR5MrrStrictPendingSimulation", config);
++        DRAMSys::PhysicalStorage storage(dramsys.memorySize());
++        dramsys.setBackingStore(storage.data());
++        DRAMSys::MemoryManager memoryManager(true);
++        Ddr5SequenceInitiator initiator("initiator", memoryManager, true);
++        initiator.iSocket.bind(dramsys.tSocket);
++
++        Ddr5InitiatorRequest firstRead;
++        firstRead.startTime = sc_time(0, SC_NS);
++        initiator.append(firstRead);
++
++        Ddr5InitiatorRequest pendingMrr;
++        pendingMrr.startTime = sc_time(5, SC_NS);
++        pendingMrr.modeRegisterRead = true;
++        pendingMrr.modeRegister = 0;
++        initiator.append(pendingMrr);
++
++        Ddr5InitiatorRequest secondRead;
++        secondRead.startTime = sc_time(10, SC_NS);
++        initiator.append(secondRead);
++
++        sc_core::sc_start(limit);
++        EXPECT_TRUE(initiator.completed);
++        EXPECT_TRUE(initiator.allOk);
++        EXPECT_EQ(initiator.responseTimes.size(), 3U);
++        EXPECT_LT(sc_core::sc_time_stamp(), limit);
++    }
++
++    sqlite3* db = nullptr;
++    ASSERT_EQ(sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
++    auto query = [&](const std::string& sql)
++    {
++        std::vector<std::pair<int, long long>> rows;
++        sqlite3_stmt* statement = nullptr;
++        EXPECT_EQ(sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr), SQLITE_OK);
++        while (statement != nullptr && sqlite3_step(statement) == SQLITE_ROW)
++        {
++            rows.emplace_back(sqlite3_column_int(statement, 0),
++                              sqlite3_column_int64(statement, 1));
++        }
++        sqlite3_finalize(statement);
++        return rows;
++    };
++
++    const auto mrrCount = query(
++        "SELECT COUNT(*), 0 FROM command_strobes cs "
++        "JOIN commands c ON c.id = cs.command_id WHERE c.name = 'MRR'");
++    ASSERT_EQ(mrrCount.size(), 1U);
++    EXPECT_EQ(mrrCount[0].first, 1);
++
++    const auto readCount = query(
++        "SELECT COUNT(*), 0 FROM command_strobes cs "
++        "JOIN commands c ON c.id = cs.command_id WHERE c.name = 'RD'");
++    ASSERT_EQ(readCount.size(), 1U);
++    EXPECT_EQ(readCount[0].first, 2);
++
++    const auto readsBeforeMrr = query(
++        "SELECT COUNT(*), 0 FROM command_strobes rd_cs "
++        "JOIN commands rd_cmd ON rd_cmd.id = rd_cs.command_id "
++        "JOIN command_strobes mrr_cs ON mrr_cs.id != rd_cs.id "
++        "JOIN commands mrr_cmd ON mrr_cmd.id = mrr_cs.command_id "
++        "WHERE rd_cmd.name = 'RD' AND mrr_cmd.name = 'MRR' "
++        "AND rd_cs.begin < mrr_cs.begin");
++    ASSERT_EQ(readsBeforeMrr.size(), 1U);
++    EXPECT_EQ(readsBeforeMrr[0].first, 2);
 +
 +    sqlite3_close(db);
 +    std::filesystem::remove(databasePath);
