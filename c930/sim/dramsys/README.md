@@ -319,6 +319,8 @@ above.
 - `firmware/bin2hex.py`: converts a raw firmware binary to the byte-addressed
   hex format used by the smoke harness.
 - `run_bridge_test.sh`: builds and runs the bridge-level test in WSL.
+- `run_ddr5_phy_bridge_test.sh`: runs the nonzero-PHY DDR5 bridge smoke config
+  and checks the golden read and write response latencies.
 - `run_ddr5_negative_tests.sh`: checks that DDR5 configs with an unsupported
   refresh policy or refresh management with zero RAA values stop with an error.
 - `run_checker_ddr5_unsupported_test.sh`: builds and runs the runtime
@@ -437,6 +439,17 @@ Run the bridge test on the nonzero-PHY DDR5 config:
 cd /path/to/grx930/c930/sim/dramsys
 DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh configs/ddr5-bridge-smoke-phy.json
 ```
+
+Run the automated nonzero-PHY DDR5 bridge latency check:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_ddr5_phy_bridge_test.sh
+```
+
+The script requires `[tb] PASS`, checks the exact read and write response
+latency cycles for all five transactions, prints `[phy-bridge] PASS`, and
+exits 0 on success.
 
 Run the bridge test:
 
