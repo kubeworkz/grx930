@@ -336,6 +336,11 @@ above.
   `PHY_Read_Latency`, `PHY_Write_Latency` all zero), and the RCD/DIMM fields
   (`UDIMM`, one DIMM per channel, zero RCD and DB latency, automatic module die
   limits).
+- `configs/ddr5-bridge-smoke-phy.json`: minimal DDR5 bridge test config with
+  nonzero PHY delays. It uses `configs/ddr5-16Gbx8-4800-phy.json` and reuses
+  `fr_fcfs.json`.
+- `configs/ddr5-16Gbx8-4800-phy.json`: DDR5-4800 16Gb x8 memspec copy with
+  `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, and `PHY_Write_Latency = 6`.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
   checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests (including a
@@ -424,6 +429,13 @@ Run the bridge test on the DDR5 config:
 ```sh
 cd /path/to/grx930/c930/sim/dramsys
 DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh configs/ddr5-bridge-smoke.json
+```
+
+Run the bridge test on the nonzero-PHY DDR5 config:
+
+```sh
+cd /path/to/grx930/c930/sim/dramsys
+DRAMSYS_ROOT="$HOME/DRAMSys" bash run_bridge_test.sh configs/ddr5-bridge-smoke-phy.json
 ```
 
 Run the bridge test:

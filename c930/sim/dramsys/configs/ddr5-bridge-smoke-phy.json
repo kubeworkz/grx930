@@ -1,0 +1,20 @@
+{
+    "simulation": {
+        "addressmapping": "ddr5-am-16Gbx8.json",
+        "mcconfig": "fr_fcfs.json",
+        "memspec": "ddr5-16Gbx8-4800-phy.json",
+        "simconfig": {
+            "AddressOffset": 0,
+            "DatabaseRecording": false,
+            "Debug": false,
+            "EnableWindowing": false,
+            "PowerAnalysis": false,
+            "SimulationName": "ddr5-bridge-smoke-phy",
+            "SimulationProgressBar": false,
+            "StoreMode": "Store",
+            "ThermalSimulation": false,
+            "WindowSize": 1000
+        },
+        "simulationid": "ddr5-bridge-smoke-phy"
+    }
+}
