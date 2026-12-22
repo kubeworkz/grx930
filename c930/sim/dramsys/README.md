@@ -244,8 +244,22 @@ bridge and SoC smoke tests still use DDR4.
   `tVrefCS_Delay`. `RD`/`RDA` to `MRR`, `MRW`, idle-only `MPC`, or Vref use
   `tRTP + tRP`; `WR`/`MWR`/`WRA`/`MWRA` use `tWL + tBURST + tWR + tRP`.
   Precharge uses `tRP`; refresh uses `tRFC` (`tRFCsb` for same-bank refresh).
+- Controller MRR: a host read request with `CommandExtension` set to
+  `Command(Command::MRR, modeRegister)` makes the controller issue `MRR`. The
+  payload address selects the channel and rank through the normal address map,
+  and the payload supplies the read data buffer. If the rank still has earlier
+  requests, the MRR waits until they finish. If any bank on that rank is still
+  open, the controller sends `PREAB` first and waits `tRP` before `MRR`. The
+  controller sends `MRR` through the PHY and schedules the response at the end
+  of the MRR host read window plus `ThinkDelayBw`, so the response includes
+  `PHY_CA_Latency`, RCD latency, `tRL`, `tRDDQS`, `DB_ReadLatency`,
+  `PHY_Read_Latency`, the burst, and `tRPST`. MRR returns a read response for
+  timing only; mode-register contents are not modeled. The blocking
+  `b_transport` path also forwards MRR through the PHY and adds the same read
+  PHY delays as a normal read.
 - Other memory checkers reject the DDR5 mode commands and Vref commands.
-  The controller does not issue these commands.
+  The controller issues `MRR` for host MRR requests and does not issue `MRW`,
+  `MPC`, `VREFCA`, or `VREFCS`.
 - RCD and DIMM fields:
   - `dimmType` is `UDIMM`, `RDIMM`, or `LRDIMM`. `RCD_CAMode` is `DDR`,
     `SDR1`, or `SDR2`. `nbrOfRanks` must equal `nbrOfDIMMRanks *
@@ -298,8 +312,8 @@ bridge and SoC smoke tests still use DDR4.
     window includes the DIMM's PHY delays, RCD latency, data buffer latency,
     `tRDDQS`, and read DQS preamble and postamble (`tRPRE`, `tRPST`); a write
     window includes the write PHY, RCD, data-buffer, and write DQS terms
-    (`tWPRE`, `tWPST`). This exposes MRR host timing before the controller
-    issues MRR. `getIntervalOnDataStrobe` keeps the DRAM-side data interval;
+    (`tWPRE`, `tWPST`). The controller uses this window for MRR response
+    timing. `getIntervalOnDataStrobe` keeps the DRAM-side data interval;
     `MRR` has the same DRAM-side read interval as `RD`.
   - The `Phy` TLM block applies per-DIMM DDR5 PHY timing on the transport path:
     it adds `PHY_CA_Latency` to every forwarded command before it reaches the
@@ -374,9 +388,10 @@ above.
   `PHY_CA_Latency = 4`, `PHY_Read_Latency = 10`, and `PHY_Write_Latency = 6`.
 - `configs/ddr5-am-16Gbx8.json`: DDR5 address mapping for that memspec.
 - `patches/ddr5-min-dramsys-5.7.0.patch`: patch for the DRAMSys 5.7.0
-  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, and their tests (including a
-  two-rank config and address map),   enables `DDR5_SIM`, pins DRAMPower to a
-  commit with the DDR5 `SREFEX` interface pattern fix, and adds a CMake patch
+  checkout. It adds `MemSpecDDR5`, `CheckerDDR5`, controller MRR handling, and
+  their tests (including a two-rank config and address map), enables
+  `DDR5_SIM`, pins DRAMPower to a commit with the DDR5 `SREFEX` interface
+  pattern fix, and adds a CMake patch
   script that adds the DDR5 timing fields, including on-die ECC and PHY timing
   fields, to the fetched DRAMUtils v1.16.0 `MemSpecDDR5` header and splits the
   timing spec JSON field list.
